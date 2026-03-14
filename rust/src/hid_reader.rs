@@ -37,6 +37,7 @@ pub struct GcRawReport {
 }
 
 impl GcRawReport {
+    #[cfg(not(target_os = "macos"))]
     pub fn from_bytes(buf: &[u8; 8]) -> Self {
         Self {
             report_id: buf[0],
@@ -70,24 +71,59 @@ impl HidReader {
     /// Returns `None` if the device disconnected.
     /// `Ok(0)` from read_timeout means the poll timed out with no data –
     /// we treat that as "retry" rather than disconnect.
+    ///
+    /// ## Platform quirk
+    ///
+    /// On **Windows**, hidapi may include the 0x00 report-ID at buf[0] (8 bytes)
+    /// or strip it (7 bytes), depending on the backend.
+    ///
+    /// On **macOS**, IOHIDManager *always* strips the report-ID for devices
+    /// whose report ID is 0.  When the underlying HID report is 8 bytes
+    /// (including the report-ID), macOS delivers **7 data bytes**.  However,
+    /// hidapi may zero-pad to 8 bytes in some configurations — those 8 bytes
+    /// do NOT start with the report ID, so we must parse from buf[0] on macOS
+    /// regardless of length.
     pub fn read_report(device: &HidDevice) -> Option<GcRawReport> {
         let mut buf = [0u8; 8];
         loop {
             match device.read_timeout(&mut buf, 1000) {
-                // 8 bytes: hidapi included the 0x00 report-ID byte at buf[0]
-                Ok(8) => return Some(GcRawReport::from_bytes(&buf)),
-                // 7 bytes: windows-native hidapi stripped the report-ID byte;
-                // buf[0] is already the buttons byte.
-                Ok(7) => return Some(GcRawReport {
-                    report_id: 0x00,
-                    buttons:   buf[0],
-                    dpad:      buf[1],
-                    left_x:    buf[2],
-                    left_y:    buf[3],
-                    cstick_x:  buf[4],
-                    cstick_y:  buf[5],
-                    l_trigger: buf[6],
-                }),
+                Ok(n @ 7..=8) => {
+                    // macOS IOHIDManager always strips the report-ID byte for
+                    // report-ID-0 devices, so data starts at buf[0] whether we
+                    // got 7 or 8 bytes.  On Windows, 8 bytes means buf[0] is
+                    // the report ID and data starts at buf[1].
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = n; // used only for the match arm
+                        return Some(GcRawReport {
+                            report_id: 0x00,
+                            buttons:   buf[0],
+                            dpad:      buf[1],
+                            left_x:    buf[2],
+                            left_y:    buf[3],
+                            cstick_x:  buf[4],
+                            cstick_y:  buf[5],
+                            l_trigger: buf[6],
+                        });
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        if n == 8 {
+                            return Some(GcRawReport::from_bytes(&buf));
+                        } else {
+                            return Some(GcRawReport {
+                                report_id: 0x00,
+                                buttons:   buf[0],
+                                dpad:      buf[1],
+                                left_x:    buf[2],
+                                left_y:    buf[3],
+                                cstick_x:  buf[4],
+                                cstick_y:  buf[5],
+                                l_trigger: buf[6],
+                            });
+                        }
+                    }
+                }
                 Ok(0) => continue,  // poll timeout, no data yet – retry
                 Ok(n) => {
                     eprintln!("[HID] unexpected read size: {} bytes", n);
