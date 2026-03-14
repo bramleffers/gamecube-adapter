@@ -22,7 +22,7 @@ rust/src/gc_mapping.rs       Translates GcRawReport → GamepadState (platform-a
 rust/src/output/             Platform virtual gamepad backends
   ├─ windows.rs   ──► ViGEm Bus → virtual Xbox 360 controller
   ├─ linux.rs     ──► Linux uinput → /dev/input/eventN  (SDL2 / Steam / games see it as a gamepad)
-  └─ macos.rs     ──► stub (GUI + HID reading work; virtual output TODO)
+  └─ macos.rs     ──► IOKit IOHIDUserDevice → virtual HID gamepad
 
 rust/src/gui.rs              egui/eframe live visualizer (all platforms)
   └─ overlay_config.cfg      persisted stick-position calibration (next to exe)
@@ -133,27 +133,41 @@ enable **Generic Gamepad Support** if needed.
 
 ### macOS
 
-#### Prerequisites
+#### Prerequisites (one-time setup)
 
 ```bash
-# Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# 1. Install Xcode Command Line Tools (provides system headers + linker)
+xcode-select --install
 
-# libusb (needed by hidapi on macOS)
-brew install libusb
+# 2. Install Rust
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
+
+#### Permissions
+
+The virtual gamepad requires **Input Monitoring** permission:
+**System Settings → Privacy & Security → Input Monitoring → add Terminal** (or iTerm/Alacritty)
+
+Without this, the driver falls back to GUI-only mode (HID reading + visualizer still work).
 
 #### Running
 
 ```bash
-bash launch.sh --gui    # GUI visualizer + HID reading — works fully
-bash launch.sh --test   # raw HID dump
+# Build + run (first time builds ~1 min)
+bash launch.sh
+
+# GUI mode (visualizer + virtual gamepad):
+bash launch.sh --gui
+
+# Test mode (raw HID dump):
+bash launch.sh --test
 ```
 
-> **Virtual gamepad on macOS is not yet implemented.**
-> The HID reader and GUI visualizer work correctly.
-> For game input, see the workarounds listed in `rust/src/output/macos.rs`,
-> or contribute the IOKit `IOHIDUserDevice` implementation.
+#### Games / SDL2
+
+The driver creates a virtual HID gamepad via `IOHIDUserDevice`.
+SDL2-based games (Steam, most emulators) detect it automatically.
+You may need to configure button mappings in-game on first use.
 
 ---
 
@@ -195,7 +209,7 @@ rust/
       mod.rs                GamepadOutput trait + platform factory
       windows.rs            ViGEm (Windows)
       linux.rs              uinput (Linux)
-      macos.rs              Stub + future IOKit path (macOS)
+      macos.rs              IOKit IOHIDUserDevice (macOS)
     vigem_output.rs         Deprecated — safe to delete
   assets/
     gc_controller.png       NintendoSpy GCN Indigo skin (CC licensed)
@@ -207,6 +221,6 @@ rust/
 ## Contributing
 
 PRs welcome — especially:
-- **macOS IOKit `IOHIDUserDevice`** implementation in `output/macos.rs`
 - Adapter support for other GC USB adapters (different VID/PID)
 - Button remapping config file
+- Rumble / force feedback support

@@ -33,6 +33,14 @@ if [ "$(uname)" = "Linux" ]; then
     fi
 fi
 
+# ── macOS: check permissions ─────────────────────────────────────────────────
+if [ "$(uname)" = "Darwin" ]; then
+    echo "[..] macOS detected — virtual gamepad uses IOKit IOHIDUserDevice."
+    echo "     If virtual gamepad creation fails, grant Input Monitoring permission:"
+    echo "     System Settings → Privacy & Security → Input Monitoring → add Terminal"
+    echo ""
+fi
+
 echo ""
 echo "============================================"
 echo "  Skilzz GameCube Driver  |  $(uname) mode"

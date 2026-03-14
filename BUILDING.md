@@ -1,15 +1,32 @@
 # Skilzz GameCube USB Adapter Driver – Build Guide
 
+## Platform support
+
+| Platform | HID Reading | GUI Visualizer | Virtual Gamepad |
+|----------|-------------|----------------|-----------------|
+| Windows  | ✅ Win32 HID API | ✅ eframe/egui | ✅ ViGEm (Xbox 360) |
+| Linux    | ✅ hidraw   | ✅ eframe/egui | ✅ uinput |
+| macOS    | ✅ IOHIDManager | ✅ eframe/egui | ✅ IOHIDUserDevice |
+
 ## One-time prerequisites
 
-### 1. ViGEm Bus Driver (required by both C++ and Rust builds)
-Download and install from:
-https://github.com/nefarius/ViGEmBus/releases
-(pick the latest `.exe` installer)
+### Windows
+- **ViGEm Bus Driver** (required for virtual gamepad):
+  https://github.com/nefarius/ViGEmBus/releases
+  (pick the latest `.exe` installer)
+
+### macOS
+- **Xcode Command Line Tools**: `xcode-select --install`
+- **Input Monitoring permission** (for virtual gamepad):
+  System Settings → Privacy & Security → Input Monitoring → add Terminal/iTerm
+
+### Linux
+- **uinput module**: `sudo modprobe uinput`
+- **User access**: `sudo usermod -aG input $USER` + udev rule (see below)
 
 ---
 
-## C++ build
+## C++ build (Windows only)
 
 ### Tools needed
 - Visual Studio 2022 (or Build Tools for Visual Studio 2022) with the **"Desktop development with C++"** workload
@@ -36,27 +53,44 @@ The binary will be at `cpp\build\Release\skilzz_gc_driver.exe`.
 
 ---
 
-## Rust build
+## Rust build (Windows, Linux, macOS)
 
 ### Tools needed
 - Rust toolchain (https://rustup.rs)
-  Make sure the `x86_64-pc-windows-msvc` target is installed (default on Windows).
+- Platform-specific:
+  - **Windows**: MSVC target (default with rustup)
+  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+  - **Linux**: `libudev-dev` (Debian/Ubuntu) or `systemd-devel` (Fedora)
 
 ### Build steps
-```powershell
-cd "rust"
+```bash
+cd rust
 cargo build --release
 ```
 
-Binary: `rust\target\release\skilzz_gc_driver.exe`
+Binary location:
+- **Windows**: `rust\target\release\skilzz_gc_driver.exe`
+- **macOS**: `rust/target/release/skilzz_gc_driver`
+- **Linux**: `rust/target/release/skilzz_gc_driver`
 
 ### Run
-```powershell
-# Normal mode
-.\target\release\skilzz_gc_driver.exe
+```bash
+# Normal mode (creates virtual gamepad)
+./target/release/skilzz_gc_driver
 
-# Test / calibration mode
-.\target\release\skilzz_gc_driver.exe --test
+# GUI mode (live controller visualizer + virtual gamepad)
+./target/release/skilzz_gc_driver --gui
+
+# Test mode (raw HID dump, no virtual controller)
+./target/release/skilzz_gc_driver --test
+```
+
+### Quick launch (Linux/macOS)
+```bash
+# From the repo root — auto-builds if needed
+./launch.sh         # normal mode
+./launch.sh --gui   # GUI mode
+./launch.sh --test  # test mode
 ```
 
 ---
@@ -81,12 +115,15 @@ Then update the constants:
 ## Project structure
 
 ```
-Skilzz gamecube driver controller/
-├── diagnose_buttons.ps1       calibration tool (run first!)
-├── read_hid.ps1               raw HID dump (diagnostic)
+gamecube-adapter/
+├── launch.sh                  quick launcher (Linux/macOS)
+├── Launch GC Driver.bat       quick launcher (Windows)
+├── diagnose_buttons.ps1       calibration tool (Windows)
+├── read_hid.ps1               raw HID dump (Windows diagnostic)
 ├── BUILDING.md                this file
+├── README.md
 │
-├── cpp/
+├── cpp/                       C++ implementation (Windows only)
 │   ├── CMakeLists.txt
 │   └── src/
 │       ├── main.cpp           entry point + main loop
@@ -94,13 +131,21 @@ Skilzz gamecube driver controller/
 │       ├── gc_mapping.hpp     report parser + XInput mapping
 │       └── vigem_output.hpp   ViGEm virtual controller wrapper
 │
-└── rust/
+└── rust/                      Rust implementation (Windows, Linux, macOS)
     ├── Cargo.toml
+    ├── assets/
+    │   ├── gc_controller.png  NintendoSpy GCN Indigo skin (CC-licensed)
+    │   └── skin.xml           reference overlay coordinates
     └── src/
-        ├── main.rs            entry point + main loop
-        ├── hid_reader.rs      hidapi wrapper
-        ├── gc_mapping.rs      report parser + XInput mapping
-        └── vigem_output.rs    vigem-client wrapper
+        ├── main.rs            entry point, CLI flags, threading
+        ├── hid_reader.rs      hidapi wrapper (cross-platform)
+        ├── gc_mapping.rs      report parser + GamepadState mapping
+        ├── gui.rs             eframe/egui live controller visualizer
+        └── output/
+            ├── mod.rs         GamepadOutput trait + platform factory
+            ├── windows.rs     ViGEm virtual Xbox 360 controller
+            ├── linux.rs       uinput virtual gamepad
+            └── macos.rs       IOKit IOHIDUserDevice virtual gamepad
 ```
 
 ---
@@ -110,17 +155,20 @@ Skilzz gamecube driver controller/
 ```
 GC Adapter HID device  (8-byte input report @ VID_0B43 / PID_0005)
         │
-        │  Windows HID API / hidapi crate
+        │  hidapi crate (IOHIDManager / hidraw / Win32 HID API)
         ▼
   hid_reader  ──►  GcRawReport { buttons, dpad, sticks, trigger }
         │
-        │  gc_mapping
+        │  gc_mapping (platform-agnostic)
         ▼
-  XInputReport / XGamepad  { wButtons, triggers, thumb_lx/ly/rx/ry }
+  GamepadState  { buttons, lx/ly, rx/ry, lt/rt }
         │
-        │  ViGEm Bus Driver (kernel) + ViGEmClient (user-mode)
+        │  Platform-specific output backend:
+        │    Windows → ViGEm Bus (virtual Xbox 360)
+        │    Linux   → uinput (virtual evdev gamepad)
+        │    macOS   → IOHIDUserDevice (virtual HID gamepad)
         ▼
-  Virtual Xbox 360 Controller  ←── any game sees this as a standard pad
+  Virtual Controller  ←── any game sees this as a standard gamepad
 ```
 
 ## Known limitations
