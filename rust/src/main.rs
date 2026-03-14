@@ -1,0 +1,197 @@
+//! main.rs  —  Skilzz GameCube USB Adapter driver
+//!
+//! Usage:
+//!   skilzz_gc_driver             normal mode  – runs until Ctrl-C
+//!   skilzz_gc_driver --test      test mode    – prints raw HID bytes to console
+//!   skilzz_gc_driver --gui       GUI mode     – opens live controller visualizer
+//!
+//! Platform support:
+//!   Windows  – virtual Xbox 360 controller via ViGEm Bus
+//!   Linux    – virtual gamepad via uinput kernel module
+//!   macOS    – HID reading + GUI work; virtual output not yet implemented
+//!
+//! Hardware:
+//!   Gamecube USB Adaptor  VID_0B43 / PID_0005
+
+mod hid_reader;
+mod gc_mapping;
+mod output;
+mod gui;
+
+use std::{
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
+    thread,
+    time::Duration,
+};
+use hid_reader::{HidReader, GcRawReport, GC_VID, GC_PID};
+use gc_mapping::{map_gc_to_gamepad, print_report};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let test_mode = args.iter().any(|a| a == "--test");
+    let gui_mode  = args.iter().any(|a| a == "--gui");
+
+    println!("==============================================");
+    println!("  Skilzz GameCube USB Adapter Driver");
+    println!("  VID_{:04X} / PID_{:04X}", GC_VID, GC_PID);
+    if test_mode { println!("  [TEST MODE – printing raw HID reports]"); }
+    if gui_mode  { println!("  [GUI MODE  – opening visualizer]"); }
+    println!("==============================================\n");
+
+    if gui_mode {
+        run_gui();
+        return;
+    }
+
+    // ── Virtual gamepad (skip in test mode) ───────────────────────────────────
+    let mut gamepad_out = if !test_mode {
+        match output::create() {
+            Ok(o) => {
+                println!("[OK] Virtual gamepad connected.");
+                Some(o)
+            }
+            Err(e) => {
+                eprintln!("[FATAL] {}", e);
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    // ── Ctrl-C handler ────────────────────────────────────────────────────────
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+    ctrlc::set_handler(move || {
+        println!("\n[--] Ctrl-C received, shutting down...");
+        r.store(false, Ordering::SeqCst);
+    }).expect("Error setting Ctrl-C handler");
+
+    // ── HID reader ────────────────────────────────────────────────────────────
+    let reader = match HidReader::new() {
+        Ok(r) => r,
+        Err(e) => { eprintln!("[FATAL] HidApi init: {}", e); std::process::exit(1); }
+    };
+
+    // ── Main loop ─────────────────────────────────────────────────────────────
+    while running.load(Ordering::SeqCst) {
+        println!("[...] Waiting for adapter (VID_{:04X}/PID_{:04X})...", GC_VID, GC_PID);
+
+        let device = loop {
+            if !running.load(Ordering::SeqCst) { return; }
+            match reader.open() {
+                Ok(d)  => break d,
+                Err(_) => thread::sleep(Duration::from_millis(1000)),
+            }
+        };
+        println!("[OK] Adapter connected.");
+
+        loop {
+            if !running.load(Ordering::SeqCst) { return; }
+            match HidReader::read_report(&device) {
+                Some(report) => {
+                    if test_mode {
+                        print_report(&report);
+                    } else if let Some(ref mut out) = gamepad_out {
+                        let state = map_gc_to_gamepad(&report);
+                        if let Err(e) = out.update(&state) {
+                            eprintln!("[!!] Output error: {}", e);
+                        }
+                    }
+                }
+                None => {
+                    println!("[!!] Adapter disconnected.");
+                    break;
+                }
+            }
+        }
+    }
+
+    println!("[--] Driver stopped.");
+}
+
+// ── GUI mode ──────────────────────────────────────────────────────────────────
+fn run_gui() {
+    let state     = Arc::new(Mutex::new(GcRawReport::default()));
+    let connected = Arc::new(AtomicBool::new(false));
+    let running   = Arc::new(AtomicBool::new(true));
+
+    // Thread A: HID reader → shared state
+    {
+        let state     = Arc::clone(&state);
+        let connected = Arc::clone(&connected);
+        let running   = Arc::clone(&running);
+        thread::spawn(move || {
+            let reader = match HidReader::new() {
+                Ok(r) => r,
+                Err(e) => { eprintln!("[FATAL] HidApi init: {}", e); return; }
+            };
+            while running.load(Ordering::SeqCst) {
+                connected.store(false, Ordering::SeqCst);
+                eprintln!("[...] Waiting for adapter...");
+                let device = loop {
+                    if !running.load(Ordering::SeqCst) { return; }
+                    match reader.open() {
+                        Ok(d)  => break d,
+                        Err(_) => thread::sleep(Duration::from_millis(1000)),
+                    }
+                };
+                connected.store(true, Ordering::SeqCst);
+                eprintln!("[OK] Adapter connected.");
+                loop {
+                    if !running.load(Ordering::SeqCst) { return; }
+                    match HidReader::read_report(&device) {
+                        Some(report) => *state.lock().unwrap() = report,
+                        None => {
+                            eprintln!("[!!] Adapter disconnected.");
+                            connected.store(false, Ordering::SeqCst);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Thread B: virtual gamepad output (non-fatal if unavailable)
+    {
+        let state   = Arc::clone(&state);
+        let running = Arc::clone(&running);
+        thread::spawn(move || {
+            let mut out = match output::create() {
+                Ok(o) => { eprintln!("[OK] Virtual gamepad connected."); o }
+                Err(e) => {
+                    eprintln!("[WARN] Virtual gamepad unavailable:\n       {}", e);
+                    return;
+                }
+            };
+            while running.load(Ordering::SeqCst) {
+                let report = *state.lock().unwrap();
+                let gs = map_gc_to_gamepad(&report);
+                let _ = out.update(&gs);
+                thread::sleep(Duration::from_millis(8)); // ~125 Hz
+            }
+        });
+    }
+
+    // Main thread: eframe window (must run on main thread on Windows/macOS)
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size([820.0, 540.0])
+            .with_resizable(true)
+            .with_title("Skilzz GameCube Controller"),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Skilzz GameCube Controller",
+        options,
+        Box::new({
+            let state     = Arc::clone(&state);
+            let connected = Arc::clone(&connected);
+            move |_cc| Ok(Box::new(gui::GcVisualizerApp::new(state, connected)) as Box<dyn eframe::App>)
+        }),
+    ).expect("eframe window error");
+
+    running.store(false, Ordering::SeqCst);
+}

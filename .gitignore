@@ -1,0 +1,21 @@
+# Rust build output
+rust/target/
+
+# Rust lock (kept for binary crates — lets CI reproduce exact builds)
+# rust/Cargo.lock  ← intentionally committed
+
+# Windows launcher config written at runtime
+rust/gc_overlay.cfg
+gc_overlay.cfg
+
+# Claude Code session files
+.claude/
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+*.swp

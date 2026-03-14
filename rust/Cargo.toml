@@ -1,0 +1,42 @@
+[package]
+name        = "skilzz-gc-driver"
+version     = "0.1.0"
+edition     = "2021"
+description = "Skilzz GameCube USB Adapter driver – maps VID_0B43/PID_0005 to virtual gamepad"
+
+[[bin]]
+name = "skilzz_gc_driver"
+path = "src/main.rs"
+
+# ── Cross-platform dependencies ───────────────────────────────────────────────
+
+[dependencies]
+# HID access.
+# • Windows: Win32 native HID API (windows-native feature is Win32-specific;
+#            it is compiled but inactive on Linux/macOS due to cfg gates in the crate)
+# • Linux:   hidraw via libudev  (linux-native, the crate default)
+# • macOS:   IOHIDManager via shared libusb  (macosx-shared-libusb, the crate default)
+#            → requires:  brew install libusb
+hidapi = { version = "2", features = ["windows-native"] }
+
+# Ctrl-C handler (works on all platforms)
+ctrlc = { version = "3", features = ["termination"] }
+
+# GUI visualizer — eframe/egui/glow works on Windows, Linux, macOS
+eframe = { version = "0.28", default-features = false, features = ["default_fonts", "glow"] }
+
+# PNG decoding for the embedded controller background image
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# ── Platform-specific virtual gamepad output ──────────────────────────────────
+
+[target.'cfg(windows)'.dependencies]
+# ViGEm Bus client — creates a virtual Xbox 360 controller on Windows.
+# Requires the ViGEm Bus Driver to be installed:
+#   https://github.com/nefarius/ViGEmBus/releases
+vigem-client = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# evdev + uinput — creates a virtual Linux input device.
+# Requires /dev/uinput write access (see output/linux.rs for setup instructions).
+evdev = "0.12"
