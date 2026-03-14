@@ -1,66 +1,59 @@
 # Skilzz GameCube USB Adapter Driver
 
-Reads a **Gamecube USB Adaptor** (VID `0x0B43` / PID `0x0005`) and presents
-it to the OS as a standard gamepad, so any game that supports a controller
-works out of the box — no Dolphin, no special config.
+Use a **Nintendo GameCube controller** on any modern game — Windows, macOS, and Linux.
+No Dolphin, no special config. Just plug in the Skilzz adapter and play.
+
+![GameCube controller with Skilzz adapter](img/Skillzz%20Gamecube%20adapter%20-%205.jpeg)
 
 ---
 
-## Architecture overview
+## What is this?
 
-```
-Physical hardware
-  └─ Gamecube USB Adaptor  (VID 0x0B43 / PID 0x0005)
-       │   8-byte HID report @ ~125 Hz
-       ▼
-rust/src/hid_reader.rs       Opens device, reads reports, handles 7/8-byte quirk
-       │   GcRawReport { buttons, dpad, left_x, left_y, cstick_x, cstick_y, l_trigger }
-       ▼
-rust/src/gc_mapping.rs       Translates GcRawReport → GamepadState (platform-agnostic)
-       │   GamepadState { buttons: u16, lx, ly, rx, ry: i16, lt, rt: u8 }
-       ▼
-rust/src/output/             Platform virtual gamepad backends
-  ├─ windows.rs   ──► ViGEm Bus → virtual Xbox 360 controller
-  ├─ linux.rs     ──► Linux uinput → /dev/input/eventN  (SDL2 / Steam / games see it as a gamepad)
-  └─ macos.rs     ──► stub (GUI + HID reading work; virtual output TODO)
+The **Skilzz GameCube USB Adapter** is a third-party USB bridge that lets you plug a
+standard GameCube controller into any computer. This driver reads the adapter's raw
+HID reports and creates a **virtual gamepad** that the OS and games see as a standard
+controller — no emulator required.
 
-rust/src/gui.rs              egui/eframe live visualizer (all platforms)
-  └─ overlay_config.cfg      persisted stick-position calibration (next to exe)
-```
-
-### Button mapping
-
-| GameCube    | XInput / Linux     |
-|-------------|--------------------|
-| A           | A (south)          |
-| B           | B (east)           |
-| X           | X (north)          |
-| Y           | Y (west)           |
-| Z           | Right Shoulder RB  |
-| L (digital) | Left Shoulder LB   |
-| R (digital) | Right Thumb click  |
-| Start       | Start              |
-| L analog    | Left Trigger (0–255)|
-| Left stick  | Left Stick         |
-| C-stick     | Right Stick        |
-| D-pad       | D-pad              |
-
-### HID report layout (8 bytes)
-
-| Byte | Field      | Notes                                       |
-|------|------------|---------------------------------------------|
-| 0    | Report ID  | 0x00 (may be stripped by OS HID layer → 7 bytes) |
-| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
-| 2    | D-pad hat  | 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW ≥8=neutral |
-| 3    | Left X     | 0x00=left  0x80=centre  0xFF=right          |
-| 4    | Left Y     | 0x00=up    0x80=centre  0xFF=down (inverted)|
-| 5    | C-stick X  | same scale                                  |
-| 6    | C-stick Y  | same scale (inverted)                       |
-| 7    | L trigger  | 0x00=off → 0xFF=full                        |
+| | |
+|---|---|
+| ![GameCube controller](img/Skillzz%20Gamecube%20adapter%20-%204.jpeg) | ![Skilzz adapter](img/Skillzz%20Gamecube%20adapter%20-%205.jpeg) |
+| *Nintendo GameCube controller* | *Skilzz USB adapter (translucent blue)* |
 
 ---
 
-## Platform setup
+## Hardware
+
+The adapter uses a **Cypress CY7C63001A-PC** USB controller — a low-speed USB 1.1
+microcontroller that translates the GameCube controller's proprietary serial protocol
+into standard 8-byte HID reports over USB.
+
+| | |
+|---|---|
+| ![PCB front — Cypress CY7C63001A-PC](img/Skillzz%20Gamecube%20adapter%20-%201.jpeg) | ![PCB back — solder side](img/Skillzz%20Gamecube%20adapter%20-%202.jpeg) |
+| *PCB front — Cypress CY7C63001A-PC chip, crystal, passives* | *PCB back — through-hole solder joints* |
+
+![PCB side angle](img/Skillzz%20Gamecube%20adapter%20-%203.jpeg)
+
+**Adapter specs:**
+- **USB ID:** VID `0x0B43` / PID `0x0005`
+- **Controller:** Cypress CY7C63001A-PC (USB 1.1 low-speed)
+- **Report rate:** ~125 Hz (8 ms interval)
+- **Report size:** 8 bytes (report ID + 7 data bytes)
+- **Connector:** GameCube controller port → USB-A
+
+---
+
+## Platform support
+
+| Platform | HID Reading | Virtual Gamepad | GUI Visualizer |
+|----------|-------------|-----------------|----------------|
+| Windows  | Win32 HID API | ViGEm (Xbox 360) | egui/eframe |
+| macOS    | IOHIDManager | IOHIDUserDevice | egui/eframe |
+| Linux    | hidraw | uinput | egui/eframe |
+
+---
+
+## Quick start
 
 ### Windows
 
@@ -78,7 +71,37 @@ cd rust
 cargo build --release
 ```
 
----
+### macOS
+
+#### Prerequisites (one-time setup)
+
+```bash
+# 1. Install Xcode Command Line Tools (provides system headers + linker)
+xcode-select --install
+
+# 2. Install Rust
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+#### Permissions
+
+The virtual gamepad requires **Input Monitoring** permission:
+**System Settings → Privacy & Security → Input Monitoring → add Terminal** (or iTerm/Alacritty)
+
+Without this, the driver falls back to GUI-only mode (HID reading + visualizer still work).
+
+#### Running
+
+```bash
+# Build + run (first time builds ~1 min)
+bash launch.sh
+
+# GUI mode (visualizer + virtual gamepad):
+bash launch.sh --gui
+
+# Test mode (raw HID dump):
+bash launch.sh --test
+```
 
 ### Linux
 
@@ -131,32 +154,6 @@ enable **Generic Gamepad Support** if needed.
 
 ---
 
-### macOS
-
-#### Prerequisites
-
-```bash
-# Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# libusb (needed by hidapi on macOS)
-brew install libusb
-```
-
-#### Running
-
-```bash
-bash launch.sh --gui    # GUI visualizer + HID reading — works fully
-bash launch.sh --test   # raw HID dump
-```
-
-> **Virtual gamepad on macOS is not yet implemented.**
-> The HID reader and GUI visualizer work correctly.
-> For game input, see the workarounds listed in `rust/src/output/macos.rs`,
-> or contribute the IOKit `IOHIDUserDevice` implementation.
-
----
-
 ## CLI flags
 
 | Flag     | Effect                                           |
@@ -171,10 +168,64 @@ bash launch.sh --test   # raw HID dump
 
 Run with `--gui` to open a window showing the controller state in real time.
 
-- Click **⚙** (top-right corner) to open the **Overlay Adjust** panel.
+- Click the gear icon (top-right corner) to open the **Overlay Adjust** panel.
 - Drag sliders to correct stick-dot positions if they look off.
 - Click **Save** (or just close the window) — settings persist to
   `gc_overlay.cfg` next to the executable.
+
+---
+
+## Architecture
+
+```
+Physical hardware
+  └─ Skilzz USB Adapter  (Cypress CY7C63001A-PC, VID 0x0B43 / PID 0x0005)
+       │   8-byte HID report @ ~125 Hz
+       ▼
+rust/src/hid_reader.rs       Opens device, reads reports, handles platform byte quirks
+       │   GcRawReport { buttons, dpad, left_x, left_y, cstick_x, cstick_y, l_trigger }
+       ▼
+rust/src/gc_mapping.rs       Translates GcRawReport → GamepadState (platform-agnostic)
+       │   GamepadState { buttons: u16, lx, ly, rx, ry: i16, lt, rt: u8 }
+       ▼
+rust/src/output/             Platform virtual gamepad backends
+  ├─ windows.rs   ──► ViGEm Bus → virtual Xbox 360 controller
+  ├─ linux.rs     ──► Linux uinput → /dev/input/eventN
+  └─ macos.rs     ──► IOKit IOHIDUserDevice → virtual HID gamepad
+
+rust/src/gui.rs              egui/eframe live visualizer (all platforms)
+  └─ gc_overlay.cfg          persisted stick-position calibration (next to exe)
+```
+
+### Button mapping
+
+| GameCube    | XInput / Linux     |
+|-------------|--------------------|
+| A           | A (south)          |
+| B           | B (east)           |
+| X           | X (north)          |
+| Y           | Y (west)           |
+| Z           | Right Shoulder RB  |
+| L (digital) | Left Shoulder LB   |
+| R (digital) | Right Thumb click  |
+| Start       | Start              |
+| L analog    | Left Trigger (0-255)|
+| Left stick  | Left Stick         |
+| C-stick     | Right Stick        |
+| D-pad       | D-pad              |
+
+### HID report layout (8 bytes)
+
+| Byte | Field      | Notes                                       |
+|------|------------|---------------------------------------------|
+| 0    | Report ID  | 0x00 (stripped by macOS/some Windows backends → 7 bytes) |
+| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
+| 2    | D-pad hat  | 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW; 8+=neutral |
+| 3    | Left X     | 0x00=left  0x80=centre  0xFF=right          |
+| 4    | Left Y     | 0x00=up    0x80=centre  0xFF=down (inverted) |
+| 5    | C-stick X  | same scale                                  |
+| 6    | C-stick Y  | same scale (inverted)                        |
+| 7    | L trigger  | 0x00=off → 0xFF=full                        |
 
 ---
 
@@ -182,8 +233,10 @@ Run with `--gui` to open a window showing the controller state in real time.
 
 ```
 README.md
+BUILDING.md                 Detailed build guide
 Launch GC Driver.bat        Windows launcher
 launch.sh                   Linux / macOS launcher
+img/                        Hardware reference photos
 rust/
   Cargo.toml
   src/
@@ -195,8 +248,7 @@ rust/
       mod.rs                GamepadOutput trait + platform factory
       windows.rs            ViGEm (Windows)
       linux.rs              uinput (Linux)
-      macos.rs              Stub + future IOKit path (macOS)
-    vigem_output.rs         Deprecated — safe to delete
+      macos.rs              IOKit IOHIDUserDevice (macOS)
   assets/
     gc_controller.png       NintendoSpy GCN Indigo skin (CC licensed)
     skin.xml                Button coordinate reference
@@ -204,9 +256,15 @@ rust/
 
 ---
 
+## Known limitations
+
+- **One analog trigger channel**: the adapter exposes only `l_trigger` (byte 7).
+  The R trigger is mapped from the digital `R_dig` bit only.
+- **No rumble**: the output report (5 bytes) is not yet decoded.
+
 ## Contributing
 
 PRs welcome — especially:
-- **macOS IOKit `IOHIDUserDevice`** implementation in `output/macos.rs`
 - Adapter support for other GC USB adapters (different VID/PID)
 - Button remapping config file
+- Rumble / force feedback support
