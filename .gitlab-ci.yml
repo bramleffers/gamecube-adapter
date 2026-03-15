@@ -1,6 +1,7 @@
 # .gitlab-ci.yml — Skilzz GameCube USB Adapter Driver
 #
 # Runner: homelab-runner (shell executor, Linux amd64, Rocky Linux)
+# Clone: via SSH (git global url.insteadOf rewrites HTTP → SSH)
 #
 # Pipeline stages:
 #   test    → Rust tests + C++ tests (every push / MR)
@@ -116,7 +117,6 @@ create-release:
 
     # Create GitLab release
     - |
-      PACKAGE_URL="${CI_PROJECT_URL}/-/packages"
       BINARY_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
 
       curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
