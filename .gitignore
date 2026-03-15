@@ -4,6 +4,11 @@ rust/target/
 # Rust lock (kept for binary crates — lets CI reproduce exact builds)
 # rust/Cargo.lock  ← intentionally committed
 
+# C++ build output
+cpp/build/
+cpp/test/test_gc_mapping
+cpp/test/test_gc_mapping.exe
+
 # Windows launcher config written at runtime
 rust/gc_overlay.cfg
 gc_overlay.cfg

@@ -376,3 +376,237 @@ unsafe fn dict_set_str(dict: CFMutableDictionaryRef, key: &[u8], val: &[u8]) {
 unsafe fn cfstr(s: &[u8]) -> CFStringRef {
     CFStringCreateWithCString(K_CF_ALLOCATOR_DEFAULT, s.as_ptr(), K_CF_STRING_ENCODING_UTF8)
 }
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── remap_buttons tests ──────────────────────────────────────────────────
+
+    #[test]
+    fn remap_no_buttons() {
+        assert_eq!(remap_buttons(0), 0);
+    }
+
+    #[test]
+    fn remap_a_button() {
+        assert_eq!(remap_buttons(btn::A), 1 << 0);
+    }
+
+    #[test]
+    fn remap_b_button() {
+        assert_eq!(remap_buttons(btn::B), 1 << 1);
+    }
+
+    #[test]
+    fn remap_x_button() {
+        assert_eq!(remap_buttons(btn::X), 1 << 2);
+    }
+
+    #[test]
+    fn remap_y_button() {
+        assert_eq!(remap_buttons(btn::Y), 1 << 3);
+    }
+
+    #[test]
+    fn remap_lb() {
+        assert_eq!(remap_buttons(btn::LB), 1 << 4);
+    }
+
+    #[test]
+    fn remap_rb() {
+        assert_eq!(remap_buttons(btn::RB), 1 << 5);
+    }
+
+    #[test]
+    fn remap_back() {
+        assert_eq!(remap_buttons(btn::BACK), 1 << 6);
+    }
+
+    #[test]
+    fn remap_start() {
+        assert_eq!(remap_buttons(btn::START), 1 << 7);
+    }
+
+    #[test]
+    fn remap_lthumb() {
+        assert_eq!(remap_buttons(btn::LTHUMB), 1 << 8);
+    }
+
+    #[test]
+    fn remap_rthumb() {
+        assert_eq!(remap_buttons(btn::RTHUMB), 1 << 9);
+    }
+
+    #[test]
+    fn remap_all_buttons() {
+        let all_xinput = btn::A | btn::B | btn::X | btn::Y
+            | btn::LB | btn::RB | btn::BACK | btn::START
+            | btn::LTHUMB | btn::RTHUMB;
+        let remapped = remap_buttons(all_xinput);
+        // All 10 HID buttons should be set
+        assert_eq!(remapped, 0x03FF);
+    }
+
+    #[test]
+    fn remap_strips_dpad() {
+        // D-pad bits should NOT appear in remapped output
+        let dpad = btn::DPAD_UP | btn::DPAD_DOWN | btn::DPAD_LEFT | btn::DPAD_RIGHT;
+        assert_eq!(remap_buttons(dpad), 0);
+    }
+
+    // ── dpad_to_hat tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn dpad_neutral() {
+        assert_eq!(dpad_to_hat(0), 0x0F);
+    }
+
+    #[test]
+    fn dpad_north() {
+        assert_eq!(dpad_to_hat(btn::DPAD_UP), 0);
+    }
+
+    #[test]
+    fn dpad_northeast() {
+        assert_eq!(dpad_to_hat(btn::DPAD_UP | btn::DPAD_RIGHT), 1);
+    }
+
+    #[test]
+    fn dpad_east() {
+        assert_eq!(dpad_to_hat(btn::DPAD_RIGHT), 2);
+    }
+
+    #[test]
+    fn dpad_southeast() {
+        assert_eq!(dpad_to_hat(btn::DPAD_DOWN | btn::DPAD_RIGHT), 3);
+    }
+
+    #[test]
+    fn dpad_south() {
+        assert_eq!(dpad_to_hat(btn::DPAD_DOWN), 4);
+    }
+
+    #[test]
+    fn dpad_southwest() {
+        assert_eq!(dpad_to_hat(btn::DPAD_DOWN | btn::DPAD_LEFT), 5);
+    }
+
+    #[test]
+    fn dpad_west() {
+        assert_eq!(dpad_to_hat(btn::DPAD_LEFT), 6);
+    }
+
+    #[test]
+    fn dpad_northwest() {
+        assert_eq!(dpad_to_hat(btn::DPAD_UP | btn::DPAD_LEFT), 7);
+    }
+
+    #[test]
+    fn dpad_conflicting_is_neutral() {
+        // Up + Down simultaneously → neutral
+        assert_eq!(dpad_to_hat(btn::DPAD_UP | btn::DPAD_DOWN), 0x0F);
+        // All four → neutral
+        assert_eq!(
+            dpad_to_hat(btn::DPAD_UP | btn::DPAD_DOWN | btn::DPAD_LEFT | btn::DPAD_RIGHT),
+            0x0F
+        );
+    }
+
+    // ── build_report tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn report_size() {
+        let gs = GamepadState::default();
+        let r = build_report(&gs);
+        assert_eq!(r.len(), REPORT_SIZE);
+        assert_eq!(r.len(), 13);
+    }
+
+    #[test]
+    fn report_idle() {
+        let gs = GamepadState::default();
+        let r = build_report(&gs);
+        // All zeros except hat should be neutral (0x0F)
+        assert_eq!(r[0], 0); // buttons low
+        assert_eq!(r[1], 0); // buttons high
+        assert_eq!(r[2], 0x0F); // hat neutral
+        assert_eq!(r[3], 0); // lx low
+        assert_eq!(r[4], 0); // lx high
+        assert_eq!(r[5], 0); // ly low
+        assert_eq!(r[6], 0); // ly high
+        assert_eq!(r[7], 0); // rx low
+        assert_eq!(r[8], 0); // rx high
+        assert_eq!(r[9], 0); // ry low
+        assert_eq!(r[10], 0); // ry high
+        assert_eq!(r[11], 0); // lt
+        assert_eq!(r[12], 0); // rt
+    }
+
+    #[test]
+    fn report_a_button() {
+        let gs = GamepadState { buttons: btn::A, ..Default::default() };
+        let r = build_report(&gs);
+        assert_eq!(r[0] & 1, 1); // HID button 1 (bit 0)
+    }
+
+    #[test]
+    fn report_sticks_le() {
+        let gs = GamepadState {
+            lx: 0x1234_u16 as i16,
+            ly: 0,
+            rx: -1,
+            ..Default::default()
+        };
+        let r = build_report(&gs);
+        // lx = 0x1234 → LE bytes: 0x34, 0x12
+        assert_eq!(r[3], 0x34);
+        assert_eq!(r[4], 0x12);
+        // rx = -1 → 0xFFFF LE → 0xFF, 0xFF
+        assert_eq!(r[7], 0xFF);
+        assert_eq!(r[8], 0xFF);
+    }
+
+    #[test]
+    fn report_y_negated() {
+        let gs = GamepadState { ly: 100, ..Default::default() };
+        let r = build_report(&gs);
+        // ly=100 → negated = -100 → i16 LE
+        let ly_out = i16::from_le_bytes([r[5], r[6]]);
+        assert_eq!(ly_out, -100);
+    }
+
+    #[test]
+    fn report_triggers() {
+        let gs = GamepadState { lt: 200, rt: 50, ..Default::default() };
+        let r = build_report(&gs);
+        assert_eq!(r[11], 200);
+        assert_eq!(r[12], 50);
+    }
+
+    #[test]
+    fn report_dpad_south() {
+        let gs = GamepadState { buttons: btn::DPAD_DOWN, ..Default::default() };
+        let r = build_report(&gs);
+        assert_eq!(r[2], 4); // hat = S
+    }
+
+    // ── HID descriptor sanity check ──────────────────────────────────────────
+
+    #[test]
+    fn hid_descriptor_not_empty() {
+        assert!(HID_DESCRIPTOR.len() > 50);
+    }
+
+    #[test]
+    fn hid_descriptor_starts_with_usage_page() {
+        assert_eq!(HID_DESCRIPTOR[0], 0x05); // Usage Page
+        assert_eq!(HID_DESCRIPTOR[1], 0x01); // Generic Desktop
+    }
+
+    #[test]
+    fn hid_descriptor_ends_with_end_collection() {
+        assert_eq!(*HID_DESCRIPTOR.last().unwrap(), 0xC0); // End Collection
+    }
+}
