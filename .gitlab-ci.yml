@@ -1,6 +1,8 @@
 # .gitlab-ci.yml — Skilzz GameCube USB Adapter Driver
 #
 # Runner: homelab-runner (shell executor, Linux amd64, Rocky Linux)
+# Clone: manual via SSH (CI_JOB_TOKEN lacks HTTP clone access on this
+#        private project, but the runner user has SSH keys configured)
 #
 # Pipeline stages:
 #   test    → Rust tests + C++ tests (every push / MR)
@@ -15,23 +17,9 @@ stages:
 variables:
   CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
   RUSTUP_HOME: ${CI_PROJECT_DIR}/.rustup
-
-# ── Ensure Rust is available ────────────────────────────────────────────────
-.setup-rust: &setup-rust
-  before_script:
-    - |
-      if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-      fi
-    - export PATH="${CARGO_HOME}/bin:${PATH}"
-    - rustc --version
-    - cargo --version
-  cache:
-    key: rust-toolchain
-    paths:
-      - .cargo/
-      - .rustup/
-      - rust/target/
+  # Disable built-in git clone — we do it manually via SSH
+  GIT_STRATEGY: none
+  GIT_SSH_URL: "ssh://git@localhost:2222/${CI_PROJECT_PATH}.git"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST STAGE — runs on pushes, MRs, and tags
@@ -39,10 +27,33 @@ variables:
 
 rust-tests:
   stage: test
-  <<: *setup-rust
+  before_script:
+    # SSH checkout
+    - |
+      if [ -d ".git" ]; then
+        git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
+        git fetch origin
+      else
+        git clone "${GIT_SSH_URL}" .
+      fi
+    - git checkout "${CI_COMMIT_SHA}"
+    # Setup Rust
+    - |
+      if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+      fi
+    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - rustc --version
+    - cargo --version
   script:
     - cd rust
     - cargo test 2>&1
+  cache:
+    key: rust-toolchain
+    paths:
+      - .cargo/
+      - .rustup/
+      - rust/target/
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -50,6 +61,16 @@ rust-tests:
 
 cpp-tests:
   stage: test
+  before_script:
+    # SSH checkout
+    - |
+      if [ -d ".git" ]; then
+        git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
+        git fetch origin
+      else
+        git clone "${GIT_SSH_URL}" .
+      fi
+    - git checkout "${CI_COMMIT_SHA}"
   script:
     - g++ -std=c++17 -Wall -Wextra -Werror -o cpp/test/test_gc_mapping cpp/test/test_gc_mapping.cpp
     - cpp/test/test_gc_mapping
@@ -65,12 +86,28 @@ cpp-tests:
 
 build-linux-x86_64:
   stage: build
-  <<: *setup-rust
+  before_script:
+    # SSH checkout
+    - |
+      if [ -d ".git" ]; then
+        git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
+        git fetch origin
+      else
+        git clone "${GIT_SSH_URL}" .
+      fi
+    - git checkout "${CI_COMMIT_SHA}"
+    # Setup Rust
+    - |
+      if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+      fi
+    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - rustc --version
+    - cargo --version
   script:
     - cd rust
     - cargo build --release
     - cd ..
-    # Name the binary with version from the tag
     - VERSION="${CI_COMMIT_TAG#v}"
     - BINARY_NAME="skilzz_gc_driver-${VERSION}-linux-x86_64"
     - cp rust/target/release/skilzz_gc_driver "${BINARY_NAME}"
@@ -78,6 +115,12 @@ build-linux-x86_64:
     - ./"${BINARY_NAME}" --version
     - sha256sum "${BINARY_NAME}" > "${BINARY_NAME}.sha256"
     - echo "Built ${BINARY_NAME} ($(stat -c%s "${BINARY_NAME}") bytes)"
+  cache:
+    key: rust-toolchain
+    paths:
+      - .cargo/
+      - .rustup/
+      - rust/target/
   artifacts:
     name: "skilzz-gc-driver-${CI_COMMIT_TAG}-linux-x86_64"
     paths:
@@ -116,7 +159,6 @@ create-release:
 
     # Create GitLab release
     - |
-      PACKAGE_URL="${CI_PROJECT_URL}/-/packages"
       BINARY_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
 
       curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
