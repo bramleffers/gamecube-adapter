@@ -1,0 +1,147 @@
+# .gitlab-ci.yml — Skilzz GameCube USB Adapter Driver
+#
+# Runner: homelab-runner (shell executor, Linux amd64, Rocky Linux)
+#
+# Pipeline stages:
+#   test    → Rust tests + C++ tests (every push / MR)
+#   build   → Release binary + artifacts (tags only)
+#   release → GitLab release with downloadable binary (tags only)
+
+stages:
+  - test
+  - build
+  - release
+
+variables:
+  CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
+  RUSTUP_HOME: ${CI_PROJECT_DIR}/.rustup
+
+# ── Ensure Rust is available ────────────────────────────────────────────────
+.setup-rust: &setup-rust
+  before_script:
+    - |
+      if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+      fi
+    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - rustc --version
+    - cargo --version
+  cache:
+    key: rust-toolchain
+    paths:
+      - .cargo/
+      - .rustup/
+      - rust/target/
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# TEST STAGE — runs on pushes, MRs, and tags
+# ═══════════════════════════════════════════════════════════════════════════════
+
+rust-tests:
+  stage: test
+  <<: *setup-rust
+  script:
+    - cd rust
+    - cargo test 2>&1
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG
+
+cpp-tests:
+  stage: test
+  script:
+    - g++ -std=c++17 -Wall -Wextra -Werror -o cpp/test/test_gc_mapping cpp/test/test_gc_mapping.cpp
+    - cpp/test/test_gc_mapping
+    - rm -f cpp/test/test_gc_mapping
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# BUILD STAGE — tags only, produces downloadable artifacts
+# ═══════════════════════════════════════════════════════════════════════════════
+
+build-linux-x86_64:
+  stage: build
+  <<: *setup-rust
+  script:
+    - cd rust
+    - cargo build --release
+    - cd ..
+    # Name the binary with version from the tag
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - BINARY_NAME="skilzz_gc_driver-${VERSION}-linux-x86_64"
+    - cp rust/target/release/skilzz_gc_driver "${BINARY_NAME}"
+    - chmod +x "${BINARY_NAME}"
+    - ./"${BINARY_NAME}" --version
+    - sha256sum "${BINARY_NAME}" > "${BINARY_NAME}.sha256"
+    - echo "Built ${BINARY_NAME} ($(stat -c%s "${BINARY_NAME}") bytes)"
+  artifacts:
+    name: "skilzz-gc-driver-${CI_COMMIT_TAG}-linux-x86_64"
+    paths:
+      - skilzz_gc_driver-*-linux-x86_64
+      - skilzz_gc_driver-*-linux-x86_64.sha256
+    expire_in: never
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# RELEASE STAGE — creates a GitLab release with the binary as a generic package
+# ═══════════════════════════════════════════════════════════════════════════════
+
+create-release:
+  stage: release
+  needs:
+    - job: build-linux-x86_64
+      artifacts: true
+    - job: rust-tests
+    - job: cpp-tests
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - BINARY_NAME="skilzz_gc_driver-${VERSION}-linux-x86_64"
+
+    # Upload binary as a generic package
+    - |
+      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --upload-file "${BINARY_NAME}" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
+
+    # Upload checksum
+    - |
+      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --upload-file "${BINARY_NAME}.sha256" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}.sha256"
+
+    # Create GitLab release
+    - |
+      PACKAGE_URL="${CI_PROJECT_URL}/-/packages"
+      BINARY_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
+
+      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data "{
+          \"tag_name\": \"${CI_COMMIT_TAG}\",
+          \"name\": \"Skilzz GC Driver ${CI_COMMIT_TAG}\",
+          \"description\": \"## Skilzz GameCube USB Adapter Driver ${CI_COMMIT_TAG}\n\n### Downloads\n\n| Platform | Download | Notes |\n|----------|----------|-------|\n| **Linux x86_64** | [${BINARY_NAME}](${BINARY_URL}) | Ready to run |\n| **Windows** | Build from source | Requires [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |\n| **macOS** | Build from source | Requires Input Monitoring permission |\n\n### Build from source\n\n\`\`\`bash\ncd rust\ncargo build --release\n\`\`\`\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\",
+          \"assets\": {
+            \"links\": [
+              {
+                \"name\": \"${BINARY_NAME}\",
+                \"url\": \"${BINARY_URL}\",
+                \"link_type\": \"package\"
+              },
+              {
+                \"name\": \"${BINARY_NAME}.sha256\",
+                \"url\": \"${BINARY_URL}.sha256\",
+                \"link_type\": \"other\"
+              }
+            ]
+          }
+        }" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
+
+    - echo "Release ${CI_COMMIT_TAG} created!"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
