@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        working-directory: rust
+        run: cargo test
+
+      - name: Check release build
+        working-directory: rust
+        run: cargo build --release
+
+  cpp-tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run C++ tests
+        working-directory: cpp/test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o test_gc_mapping test_gc_mapping.cpp
+          ./test_gc_mapping
+
+  cpp-tests-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run C++ tests (MSVC)
+        working-directory: cpp/test
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /std:c++17 /W4 /EHsc /Fe:test_gc_mapping.exe test_gc_mapping.cpp
+          test_gc_mapping.exe

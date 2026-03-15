@@ -31,14 +31,36 @@ BOOL WINAPI CtrlHandler(DWORD event) {
     return FALSE;
 }
 
+// ─── Version ────────────────────────────────────────────────────────────────
+#ifndef GC_DRIVER_VERSION
+#define GC_DRIVER_VERSION "1.0.0"
+#endif
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 int main(int argc, char* argv[]) {
+    // Check for --version / --help before anything else
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-V") == 0) {
+            printf("skilzz_gc_driver %s\n", GC_DRIVER_VERSION);
+            return 0;
+        }
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            printf("Skilzz GameCube USB Adapter Driver v%s\n\n", GC_DRIVER_VERSION);
+            printf("USAGE:\n  skilzz_gc_driver.exe [OPTIONS]\n\n");
+            printf("OPTIONS:\n");
+            printf("  --test       Print raw HID reports to stdout (no virtual gamepad)\n");
+            printf("  --version    Print version and exit\n");
+            printf("  --help       Print this help message\n");
+            return 0;
+        }
+    }
+
     bool testMode = (argc >= 2 && std::strcmp(argv[1], "--test") == 0);
 
     SetConsoleCtrlHandler(CtrlHandler, TRUE);
 
     printf("==============================================\n");
-    printf("  Skilzz GameCube USB Adapter Driver (C++)\n");
+    printf("  Skilzz GameCube USB Adapter Driver v%s (C++)\n", GC_DRIVER_VERSION);
     printf("  VID_0B43 / PID_0005\n");
     if (testMode)
         printf("  [TEST MODE – printing raw HID reports]\n");

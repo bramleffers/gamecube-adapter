@@ -40,3 +40,21 @@ if(MSVC)
 else()
     target_compile_options(skilzz_gc_driver PRIVATE -Wall -Wextra)
 endif()
+
+# Pass version to the preprocessor
+target_compile_definitions(skilzz_gc_driver PRIVATE
+    GC_DRIVER_VERSION="1.0.0"
+)
+
+# ── Unit tests (portable — no ViGEm dependency) ─────────────────────────────
+enable_testing()
+
+add_executable(gc_mapping_tests test/test_gc_mapping.cpp)
+target_compile_features(gc_mapping_tests PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(gc_mapping_tests PRIVATE /W4)
+else()
+    target_compile_options(gc_mapping_tests PRIVATE -Wall -Wextra -Werror)
+endif()
+
+add_test(NAME gc_mapping_tests COMMAND gc_mapping_tests)

@@ -1,14 +1,13 @@
 #pragma once
 // vigem_output.hpp
-// Wraps the ViGEmClient SDK to present a virtual controller that identifies
-// itself as a Nintendo GameCube Controller (VID 0x057E / PID 0x0337).
-// Steam and most launchers will display it as "GameCube Controller".
+// Wraps the ViGEmClient SDK to present a virtual Xbox 360 controller.
 // Requires ViGEm Bus Driver to be installed on the system:
 //   https://github.com/nefarius/ViGEmBus/releases
-
-// Nintendo GC adapter VID/PID – makes apps show "GameCube Controller"
-inline constexpr USHORT GC_VEND = 0x057E;
-inline constexpr USHORT GC_PROD = 0x0337;
+//
+// IMPORTANT: Do NOT use Nintendo GC VID/PID (0x057E/0x0337) here.
+// Windows would load Dolphin's WinUSB driver for the virtual device,
+// causing repeated USB bus resets that disconnect the physical adapter.
+// Using the standard Xbox 360 identity avoids this entirely.
 
 #include <ViGEm/Client.h>
 #include <stdexcept>
@@ -47,9 +46,8 @@ public:
             throw std::runtime_error("vigem_target_x360_alloc failed");
         }
 
-        // Set Nintendo GC adapter VID/PID so apps show "GameCube Controller"
-        vigem_target_set_vid(pad_, GC_VEND);
-        vigem_target_set_pid(pad_, GC_PROD);
+        // Use the default Xbox 360 Wired identity (ViGEm standard).
+        // Do NOT set Nintendo GC VID/PID — see header comment for why.
 
         err = vigem_target_add(client_, pad_);
         if (!VIGEM_SUCCESS(err)) {

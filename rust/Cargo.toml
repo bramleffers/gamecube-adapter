@@ -1,8 +1,12 @@
 [package]
 name        = "skilzz-gc-driver"
-version     = "0.1.0"
+version     = "1.0.0"
 edition     = "2021"
 description = "Skilzz GameCube USB Adapter driver – maps VID_0B43/PID_0005 to virtual gamepad"
+license     = "MIT"
+readme      = "../README.md"
+keywords    = ["gamecube", "gamepad", "hid", "controller", "vigem"]
+categories  = ["hardware-support", "game-development"]
 
 [[bin]]
 name = "skilzz_gc_driver"

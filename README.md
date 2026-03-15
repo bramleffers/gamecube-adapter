@@ -156,11 +156,13 @@ enable **Generic Gamepad Support** if needed.
 
 ## CLI flags
 
-| Flag     | Effect                                           |
-|----------|--------------------------------------------------|
-| *(none)* | Normal mode — virtual gamepad, runs until Ctrl-C |
-| `--gui`  | Opens the live egui controller visualizer        |
-| `--test` | Prints raw HID bytes to stdout (no virtual pad)  |
+| Flag        | Effect                                           |
+|-------------|--------------------------------------------------|
+| *(none)*    | Normal mode — virtual gamepad, runs until Ctrl-C |
+| `--gui`     | Opens the live egui controller visualizer        |
+| `--test`    | Prints raw HID bytes to stdout (no virtual pad)  |
+| `--version` | Print version and exit                           |
+| `--help`    | Print help message                               |
 
 ---
 
@@ -234,25 +236,70 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 ```
 README.md
 BUILDING.md                 Detailed build guide
+CHANGELOG.md                Version history
+LICENSE                     MIT license
 Launch GC Driver.bat        Windows launcher
 launch.sh                   Linux / macOS launcher
 img/                        Hardware reference photos
+.github/workflows/ci.yml    CI (GitHub Actions)
 rust/
   Cargo.toml
   src/
     main.rs                 Entry point, CLI flags, thread setup
-    hid_reader.rs           HID device open + report parsing
-    gc_mapping.rs           GcRawReport → GamepadState mapping
+    hid_reader.rs           HID device open + report parsing (+ tests)
+    gc_mapping.rs           GcRawReport → GamepadState mapping (+ tests)
     gui.rs                  egui/eframe visualizer + overlay calibration
     output/
       mod.rs                GamepadOutput trait + platform factory
       windows.rs            ViGEm (Windows)
       linux.rs              uinput (Linux)
-      macos.rs              IOKit IOHIDUserDevice (macOS)
+      macos.rs              IOKit IOHIDUserDevice (macOS) (+ tests)
   assets/
     gc_controller.png       NintendoSpy GCN Indigo skin (CC licensed)
     skin.xml                Button coordinate reference
+cpp/
+  CMakeLists.txt
+  src/                      C++ implementation (Windows only)
+  test/
+    test_gc_mapping.cpp     42 portable unit tests
 ```
+
+---
+
+## Testing
+
+### Rust tests (80 tests)
+
+```bash
+cd rust
+cargo test
+```
+
+Tests cover:
+- Axis conversion (center, extremes, inversion, clamping, symmetry)
+- Hat switch / D-pad translation (all 8 directions + neutral)
+- Full GC → GamepadState mapping (every button, sticks, triggers)
+- macOS HID report builder (byte layout, endianness, Y-axis negation)
+- Constant consistency (XInput bit positions, no overlap, gc_btn uniqueness)
+- Struct parsing (`GcRawReport::from_bytes`, defaults)
+
+### C++ tests (42 tests)
+
+```bash
+# Cross-platform (no Windows SDK required):
+cd cpp/test
+g++ -std=c++17 -Wall -Wextra -Werror -o test_gc_mapping test_gc_mapping.cpp
+./test_gc_mapping
+
+# Via CMake (Windows):
+cd cpp
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+Tests cover the same mapping logic as Rust: axis conversion, hat switch, full
+mapping, struct layout, and constant validation.
 
 ---
 
@@ -261,6 +308,10 @@ rust/
 - **One analog trigger channel**: the adapter exposes only `l_trigger` (byte 7).
   The R trigger is mapped from the digital `R_dig` bit only.
 - **No rumble**: the output report (5 bytes) is not yet decoded.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
 
 ## Contributing
 

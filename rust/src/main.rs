@@ -26,13 +26,34 @@ use std::{
 use hid_reader::{HidReader, GcRawReport, GC_VID, GC_PID};
 use gc_mapping::{map_gc_to_gamepad, print_report};
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let test_mode = args.iter().any(|a| a == "--test");
     let gui_mode  = args.iter().any(|a| a == "--gui");
 
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("skilzz_gc_driver {}", VERSION);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Skilzz GameCube USB Adapter Driver v{}", VERSION);
+        println!();
+        println!("USAGE:");
+        println!("  skilzz_gc_driver [OPTIONS]");
+        println!();
+        println!("OPTIONS:");
+        println!("  --test       Print raw HID reports to stdout (no virtual gamepad)");
+        println!("  --gui        Open live controller visualizer");
+        println!("  --version    Print version and exit");
+        println!("  --help       Print this help message");
+        return;
+    }
+
     println!("==============================================");
-    println!("  Skilzz GameCube USB Adapter Driver");
+    println!("  Skilzz GameCube USB Adapter Driver v{}", VERSION);
     println!("  VID_{:04X} / PID_{:04X}", GC_VID, GC_PID);
     if test_mode { println!("  [TEST MODE – printing raw HID reports]"); }
     if gui_mode  { println!("  [GUI MODE  – opening visualizer]"); }

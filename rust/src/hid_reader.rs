@@ -37,7 +37,12 @@ pub struct GcRawReport {
 }
 
 impl GcRawReport {
-    #[cfg(not(target_os = "macos"))]
+    /// Parse an 8-byte HID report buffer into a `GcRawReport`.
+    ///
+    /// On non-macOS platforms this is the primary parsing path for 8-byte reads
+    /// (where buf[0] is the report ID).  On macOS the report ID is stripped by
+    /// IOHIDManager, so `read_report()` constructs the struct directly — but
+    /// this function is still available for tests and offline parsing.
     pub fn from_bytes(buf: &[u8; 8]) -> Self {
         Self {
             report_id: buf[0],
@@ -49,6 +54,65 @@ impl GcRawReport {
             cstick_y:  buf[6],
             l_trigger: buf[7],
         }
+    }
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_bytes_idle() {
+        // Idle report: 00 00 00 80 80 80 80 00
+        let buf = [0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80, 0x00];
+        let r = GcRawReport::from_bytes(&buf);
+        assert_eq!(r.report_id, 0x00);
+        assert_eq!(r.buttons, 0x00);
+        assert_eq!(r.dpad, 0x00);
+        assert_eq!(r.left_x, 0x80);
+        assert_eq!(r.left_y, 0x80);
+        assert_eq!(r.cstick_x, 0x80);
+        assert_eq!(r.cstick_y, 0x80);
+        assert_eq!(r.l_trigger, 0x00);
+    }
+
+    #[test]
+    fn from_bytes_all_buttons_pressed() {
+        let buf = [0x00, 0xFF, 0x00, 0x80, 0x80, 0x80, 0x80, 0xFF];
+        let r = GcRawReport::from_bytes(&buf);
+        assert_eq!(r.buttons, 0xFF);
+        assert_eq!(r.l_trigger, 0xFF);
+    }
+
+    #[test]
+    fn from_bytes_stick_extremes() {
+        // Left stick full right + down, C-stick full left + up
+        let buf = [0x00, 0x00, 0x08, 0xFF, 0xFF, 0x00, 0x00, 0x00];
+        let r = GcRawReport::from_bytes(&buf);
+        assert_eq!(r.left_x, 0xFF);
+        assert_eq!(r.left_y, 0xFF);
+        assert_eq!(r.cstick_x, 0x00);
+        assert_eq!(r.cstick_y, 0x00);
+    }
+
+    #[test]
+    fn default_is_zeroed() {
+        let r = GcRawReport::default();
+        assert_eq!(r.report_id, 0);
+        assert_eq!(r.buttons, 0);
+        assert_eq!(r.dpad, 0);
+        assert_eq!(r.left_x, 0);
+        assert_eq!(r.left_y, 0);
+        assert_eq!(r.cstick_x, 0);
+        assert_eq!(r.cstick_y, 0);
+        assert_eq!(r.l_trigger, 0);
+    }
+
+    #[test]
+    fn vid_pid_constants() {
+        assert_eq!(GC_VID, 0x0B43);
+        assert_eq!(GC_PID, 0x0005);
     }
 }
 
