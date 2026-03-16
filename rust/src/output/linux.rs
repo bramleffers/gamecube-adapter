@@ -39,17 +39,11 @@ impl UinputOutput {
         }
 
         // Helper: symmetric signed axis
-        let signed = AbsInfo {
-            value: 0, minimum: -32767, maximum: 32767, fuzz: 16, flat: 128, resolution: 0,
-        };
+        let signed = AbsInfo::new(0, -32767, 32767, 16, 128, 0);
         // Helper: trigger axis (0–255)
-        let trigger = AbsInfo {
-            value: 0, minimum: 0, maximum: 255, fuzz: 0, flat: 0, resolution: 0,
-        };
+        let trigger = AbsInfo::new(0, 0, 255, 0, 0, 0);
         // Helper: hat axis (−1 / 0 / +1)
-        let hat = AbsInfo {
-            value: 0, minimum: -1, maximum: 1, fuzz: 0, flat: 0, resolution: 0,
-        };
+        let hat = AbsInfo::new(0, -1, 1, 0, 0, 0);
 
         let device = VirtualDeviceBuilder::new()
             .map_err(|e| format!("uinput open: {e}"))?
@@ -91,7 +85,7 @@ impl GamepadOutput for UinputOutput {
         let abs = |axis: AbsoluteAxisType, val: i32| -> InputEvent {
             InputEvent::new(EventType::ABSOLUTE, axis.0, val)
         };
-        let sync = InputEvent::new(EventType::SYNCHRONIZE, 0, 0);
+        let sync = InputEvent::new(EventType::SYNCHRONIZATION, 0, 0);
 
         // D-pad → hat axes
         let hat_x: i32 = if s.buttons & btn::DPAD_RIGHT != 0 { 1 }
