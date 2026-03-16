@@ -1,13 +1,16 @@
 # .gitlab-ci.yml — Skilzz GameCube USB Adapter Driver
 #
-# Runner: homelab-runner (shell executor, Linux amd64, Rocky Linux)
-# Clone: manual via SSH (CI_JOB_TOKEN lacks HTTP clone access on this
-#        private project, but the runner user has SSH keys configured)
+# Runners:
+#   linux  — homelab-runner (shell, Rocky Linux x86_64)
+#   macos  — macos-forge-runner (shell, macOS x86_64, Intel MacBook 2015)
+#   windows — windows-titan-runner (shell/powershell, Windows 11 x86_64)
 #
-# Pipeline stages:
-#   test    → Rust tests + C++ tests (every push / MR)
-#   build   → Release binary + artifacts (tags only)
-#   release → GitLab release with downloadable binary (tags only)
+# Clone: manual via SSH (GIT_STRATEGY=none) — runner users have SSH keys
+#
+# Pipeline:
+#   test    → Rust tests (Linux) + C++ tests (Linux)
+#   build   → Linux x86_64 + macOS Universal + Windows x86_64 (tags only)
+#   release → GitLab release with all binaries (tags only)
 
 stages:
   - test
@@ -17,18 +20,17 @@ stages:
 variables:
   CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
   RUSTUP_HOME: ${CI_PROJECT_DIR}/.rustup
-  # Disable built-in git clone — we do it manually via SSH
   GIT_STRATEGY: none
-  GIT_SSH_URL: "ssh://git@localhost:2222/${CI_PROJECT_PATH}.git"
+  GIT_SSH_URL: "ssh://git@192.168.0.119:2222/${CI_PROJECT_PATH}.git"
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TEST STAGE — runs on pushes, MRs, and tags
+# TEST STAGE
 # ═══════════════════════════════════════════════════════════════════════════════
 
 rust-tests:
   stage: test
+  tags: [linux]
   before_script:
-    # SSH checkout
     - |
       if [ -d ".git" ]; then
         git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
@@ -37,19 +39,17 @@ rust-tests:
         git clone "${GIT_SSH_URL}" .
       fi
     - git checkout "${CI_COMMIT_SHA}"
-    # Setup Rust
     - |
       if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
       fi
     - export PATH="${CARGO_HOME}/bin:${PATH}"
     - rustc --version
-    - cargo --version
   script:
     - cd rust
     - cargo test 2>&1
   cache:
-    key: rust-toolchain
+    key: rust-linux
     paths:
       - .cargo/
       - .rustup/
@@ -61,8 +61,8 @@ rust-tests:
 
 cpp-tests:
   stage: test
+  tags: [linux]
   before_script:
-    # SSH checkout
     - |
       if [ -d ".git" ]; then
         git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
@@ -81,13 +81,13 @@ cpp-tests:
     - if: $CI_COMMIT_TAG
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# BUILD STAGE — tags only, produces downloadable artifacts
+# BUILD STAGE — tags only
 # ═══════════════════════════════════════════════════════════════════════════════
 
 build-linux-x86_64:
   stage: build
+  tags: [linux]
   before_script:
-    # SSH checkout
     - |
       if [ -d ".git" ]; then
         git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
@@ -96,33 +96,27 @@ build-linux-x86_64:
         git clone "${GIT_SSH_URL}" .
       fi
     - git checkout "${CI_COMMIT_SHA}"
-    # Setup Rust
     - |
       if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
       fi
     - export PATH="${CARGO_HOME}/bin:${PATH}"
     - rustc --version
-    - cargo --version
   script:
-    - cd rust
-    - cargo build --release
-    - cd ..
+    - cd rust && cargo build --release && cd ..
     - VERSION="${CI_COMMIT_TAG#v}"
     - BINARY_NAME="skilzz_gc_driver-${VERSION}-linux-x86_64"
     - cp rust/target/release/skilzz_gc_driver "${BINARY_NAME}"
     - chmod +x "${BINARY_NAME}"
     - ./"${BINARY_NAME}" --version
     - sha256sum "${BINARY_NAME}" > "${BINARY_NAME}.sha256"
-    - echo "Built ${BINARY_NAME} ($(stat -c%s "${BINARY_NAME}") bytes)"
   cache:
-    key: rust-toolchain
+    key: rust-linux
     paths:
       - .cargo/
       - .rustup/
       - rust/target/
   artifacts:
-    name: "skilzz-gc-driver-${CI_COMMIT_TAG}-linux-x86_64"
     paths:
       - skilzz_gc_driver-*-linux-x86_64
       - skilzz_gc_driver-*-linux-x86_64.sha256
@@ -130,60 +124,166 @@ build-linux-x86_64:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
 
+build-macos-universal:
+  stage: build
+  tags: [macos]
+  variables:
+    CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
+    RUSTUP_HOME: ${CI_PROJECT_DIR}/.rustup
+  before_script:
+    - |
+      if [ -d ".git" ]; then
+        git remote set-url origin "${GIT_SSH_URL}" 2>/dev/null || true
+        git fetch origin
+      else
+        git clone "${GIT_SSH_URL}" .
+      fi
+    - git checkout "${CI_COMMIT_SHA}"
+    - source ~/.cargo/env 2>/dev/null || true
+    - |
+      if ! command -v rustup &>/dev/null && [ ! -f "${CARGO_HOME}/bin/rustup" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+      fi
+    - export PATH="${CARGO_HOME}/bin:$HOME/.cargo/bin:${PATH}"
+    - rustup target add aarch64-apple-darwin 2>/dev/null || true
+    - rustc --version
+  script:
+    - cd rust
+    - echo "=== Building x86_64 ==="
+    - cargo build --release
+    - echo "=== Building aarch64 (cross-compile) ==="
+    - cargo build --release --target aarch64-apple-darwin
+    - cd ..
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - BINARY_NAME="skilzz_gc_driver-${VERSION}-macos-universal"
+    - echo "=== Creating Universal Binary ==="
+    - lipo -create
+        rust/target/release/skilzz_gc_driver
+        rust/target/aarch64-apple-darwin/release/skilzz_gc_driver
+        -output "${BINARY_NAME}"
+    - chmod +x "${BINARY_NAME}"
+    - file "${BINARY_NAME}"
+    - ./"${BINARY_NAME}" --version
+    - shasum -a 256 "${BINARY_NAME}" > "${BINARY_NAME}.sha256"
+  cache:
+    key: rust-macos
+    paths:
+      - .cargo/
+      - .rustup/
+      - rust/target/
+  artifacts:
+    paths:
+      - skilzz_gc_driver-*-macos-universal
+      - skilzz_gc_driver-*-macos-universal.sha256
+    expire_in: never
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+
+build-windows-x86_64:
+  stage: build
+  tags: [windows]
+  before_script:
+    - |
+      if (Test-Path ".git") {
+        git remote set-url origin $env:GIT_SSH_URL 2>$null
+        git fetch origin
+      } else {
+        git clone $env:GIT_SSH_URL .
+      }
+    - git checkout $env:CI_COMMIT_SHA
+    - |
+      $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+      if (!(Get-Command rustc -ErrorAction SilentlyContinue)) {
+        Write-Host "Installing Rust..."
+        Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "$env:TEMP\rustup-init.exe"
+        & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable
+        $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+      }
+    - rustc --version
+  script:
+    - |
+      $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+      cd rust
+      cargo build --release
+      cd ..
+      $VERSION = $env:CI_COMMIT_TAG -replace '^v',''
+      $BINARY_NAME = "skilzz_gc_driver-${VERSION}-windows-x86_64.exe"
+      Copy-Item "rust\target\release\skilzz_gc_driver.exe" $BINARY_NAME
+      & ".\$BINARY_NAME" --version
+      $hash = (Get-FileHash $BINARY_NAME -Algorithm SHA256).Hash.ToLower()
+      "$hash  $BINARY_NAME" | Set-Content "${BINARY_NAME}.sha256"
+      # C++ tests (if MSVC is available)
+      $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+      if (Test-Path $vswhere) {
+        $clPath = & $vswhere -latest -find "VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe" | Select-Object -First 1
+        if ($clPath) {
+          Write-Host "Running C++ tests with MSVC..."
+          & $clPath /std:c++17 /EHsc /Fe:cpp\test\test_gc_mapping.exe cpp\test\test_gc_mapping.cpp
+          & cpp\test\test_gc_mapping.exe
+        }
+      } else {
+        Write-Host "MSVC not found - skipping C++ tests"
+      }
+  artifacts:
+    paths:
+      - skilzz_gc_driver-*-windows-x86_64.exe
+      - skilzz_gc_driver-*-windows-x86_64.exe.sha256
+    expire_in: never
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+
 # ═══════════════════════════════════════════════════════════════════════════════
-# RELEASE STAGE — creates a GitLab release with the binary as a generic package
+# RELEASE STAGE — upload all binaries and create GitLab release
 # ═══════════════════════════════════════════════════════════════════════════════
 
 create-release:
   stage: release
+  tags: [linux]
   needs:
-    - job: build-linux-x86_64
-      artifacts: true
     - job: rust-tests
     - job: cpp-tests
+    - job: build-linux-x86_64
+      artifacts: true
+    - job: build-macos-universal
+      artifacts: true
+    - job: build-windows-x86_64
+      artifacts: true
   script:
     - VERSION="${CI_COMMIT_TAG#v}"
-    - BINARY_NAME="skilzz_gc_driver-${VERSION}-linux-x86_64"
+    - LINUX="skilzz_gc_driver-${VERSION}-linux-x86_64"
+    - MACOS="skilzz_gc_driver-${VERSION}-macos-universal"
+    - WINDOWS="skilzz_gc_driver-${VERSION}-windows-x86_64.exe"
+    - BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}"
 
-    # Upload binary as a generic package
+    # Upload all binaries + checksums as generic packages
     - |
-      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        --upload-file "${BINARY_NAME}" \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
+      for FILE in "${LINUX}" "${LINUX}.sha256" "${MACOS}" "${MACOS}.sha256" "${WINDOWS}" "${WINDOWS}.sha256"; do
+        if [ -f "${FILE}" ]; then
+          echo "Uploading ${FILE}..."
+          curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "${FILE}" "${BASE_URL}/${FILE}"
+        else
+          echo "WARNING: ${FILE} not found, skipping"
+        fi
+      done
 
-    # Upload checksum
+    # Create GitLab release with download links
     - |
-      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        --upload-file "${BINARY_NAME}.sha256" \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}.sha256"
-
-    # Create GitLab release
-    - |
-      BINARY_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}/${BINARY_NAME}"
-
       curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
         --header "Content-Type: application/json" \
         --data "{
           \"tag_name\": \"${CI_COMMIT_TAG}\",
           \"name\": \"Skilzz GC Driver ${CI_COMMIT_TAG}\",
-          \"description\": \"## Skilzz GameCube USB Adapter Driver ${CI_COMMIT_TAG}\n\n### Downloads\n\n| Platform | Download | Notes |\n|----------|----------|-------|\n| **Linux x86_64** | [${BINARY_NAME}](${BINARY_URL}) | Ready to run |\n| **Windows** | Build from source | Requires [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |\n| **macOS** | Build from source | Requires Input Monitoring permission |\n\n### Build from source\n\n\`\`\`bash\ncd rust\ncargo build --release\n\`\`\`\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\",
+          \"description\": \"## Skilzz GameCube USB Adapter Driver ${CI_COMMIT_TAG}\n\n### Downloads\n\n| Platform | Binary | Notes |\n|----------|--------|-------|\n| **Linux x86_64** | [${LINUX}](${BASE_URL}/${LINUX}) | Ready to run |\n| **macOS Universal** | [${MACOS}](${BASE_URL}/${MACOS}) | x86_64 + Apple Silicon |\n| **Windows x86_64** | [${WINDOWS}](${BASE_URL}/${WINDOWS}) | Requires [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |\n\nSHA256 checksums available alongside each binary.\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\",
           \"assets\": {
             \"links\": [
-              {
-                \"name\": \"${BINARY_NAME}\",
-                \"url\": \"${BINARY_URL}\",
-                \"link_type\": \"package\"
-              },
-              {
-                \"name\": \"${BINARY_NAME}.sha256\",
-                \"url\": \"${BINARY_URL}.sha256\",
-                \"link_type\": \"other\"
-              }
+              {\"name\": \"${LINUX}\", \"url\": \"${BASE_URL}/${LINUX}\", \"link_type\": \"package\"},
+              {\"name\": \"${MACOS}\", \"url\": \"${BASE_URL}/${MACOS}\", \"link_type\": \"package\"},
+              {\"name\": \"${WINDOWS}\", \"url\": \"${BASE_URL}/${WINDOWS}\", \"link_type\": \"package\"}
             ]
           }
         }" \
         "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
 
-    - echo "Release ${CI_COMMIT_TAG} created!"
+    - echo "Release ${CI_COMMIT_TAG} created with all 3 platform binaries!"
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
