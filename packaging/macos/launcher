@@ -1,0 +1,5 @@
+#!/bin/bash
+# Launcher script for Skilzz GC Driver .app bundle
+# Opens in GUI mode by default when launched from Finder
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/skilzz_gc_driver" --gui "$@"
