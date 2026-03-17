@@ -160,6 +160,11 @@ build-macos-universal:
     - file "${BINARY_NAME}"
     - ./"${BINARY_NAME}" --version
     - shasum -a 256 "${BINARY_NAME}" > "${BINARY_NAME}.sha256"
+    # Build DMG installer
+    - echo "=== Creating DMG Installer ==="
+    - bash packaging/macos/build-dmg.sh "${BINARY_NAME}" "${VERSION}"
+    - DMG_NAME="Skilzz-GC-Driver-${VERSION}.dmg"
+    - shasum -a 256 "${DMG_NAME}" > "${DMG_NAME}.sha256"
   cache:
     key: rust-macos
     paths:
@@ -170,6 +175,8 @@ build-macos-universal:
     paths:
       - skilzz_gc_driver-*-macos-universal
       - skilzz_gc_driver-*-macos-universal.sha256
+      - Skilzz-GC-Driver-*.dmg
+      - Skilzz-GC-Driver-*.dmg.sha256
     expire_in: never
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
@@ -245,12 +252,13 @@ create-release:
     - VERSION="${CI_COMMIT_TAG#v}"
     - LINUX="skilzz_gc_driver-${VERSION}-linux-x86_64"
     - MACOS="skilzz_gc_driver-${VERSION}-macos-universal"
+    - DMG="Skilzz-GC-Driver-${VERSION}.dmg"
     - WINDOWS="skilzz_gc_driver-${VERSION}-windows-x86_64.exe"
     - BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/skilzz-gc-driver/${VERSION}"
 
-    # Upload all binaries + checksums as generic packages
+    # Upload all binaries + checksums + DMG as generic packages
     - |
-      for FILE in "${LINUX}" "${LINUX}.sha256" "${MACOS}" "${MACOS}.sha256" "${WINDOWS}" "${WINDOWS}.sha256"; do
+      for FILE in "${LINUX}" "${LINUX}.sha256" "${MACOS}" "${MACOS}.sha256" "${DMG}" "${DMG}.sha256" "${WINDOWS}" "${WINDOWS}.sha256"; do
         if [ -f "${FILE}" ]; then
           echo "Uploading ${FILE}..."
           curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "${FILE}" "${BASE_URL}/${FILE}"
@@ -266,9 +274,10 @@ create-release:
         --data "{
           \"tag_name\": \"${CI_COMMIT_TAG}\",
           \"name\": \"Skilzz GC Driver ${CI_COMMIT_TAG}\",
-          \"description\": \"## Skilzz GameCube USB Adapter Driver ${CI_COMMIT_TAG}\n\n### Downloads\n\n| Platform | Binary | Notes |\n|----------|--------|-------|\n| **Linux x86_64** | [${LINUX}](${BASE_URL}/${LINUX}) | Ready to run |\n| **macOS Universal** | [${MACOS}](${BASE_URL}/${MACOS}) | x86_64 + Apple Silicon |\n| **Windows x86_64** | [${WINDOWS}](${BASE_URL}/${WINDOWS}) | Requires [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |\n\nSHA256 checksums available alongside each binary.\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\",
+          \"description\": \"## Skilzz GameCube USB Adapter Driver ${CI_COMMIT_TAG}\n\n### Downloads\n\n| Platform | Download | Notes |\n|----------|----------|-------|\n| **macOS Installer** | [${DMG}](${BASE_URL}/${DMG}) | DMG with .app bundle (x86_64 + Apple Silicon) |\n| **macOS CLI** | [${MACOS}](${BASE_URL}/${MACOS}) | Universal binary for terminal use |\n| **Windows x86_64** | [${WINDOWS}](${BASE_URL}/${WINDOWS}) | Requires [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |\n| **Linux x86_64** | [${LINUX}](${BASE_URL}/${LINUX}) | Ready to run |\n\nSHA256 checksums available alongside each binary.\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\",
           \"assets\": {
             \"links\": [
+              {\"name\": \"${DMG} (macOS Installer)\", \"url\": \"${BASE_URL}/${DMG}\", \"link_type\": \"package\"},
               {\"name\": \"${LINUX}\", \"url\": \"${BASE_URL}/${LINUX}\", \"link_type\": \"package\"},
               {\"name\": \"${MACOS}\", \"url\": \"${BASE_URL}/${MACOS}\", \"link_type\": \"package\"},
               {\"name\": \"${WINDOWS}\", \"url\": \"${BASE_URL}/${WINDOWS}\", \"link_type\": \"package\"}
