@@ -178,6 +178,11 @@ build-windows-x86_64:
   stage: build
   tags: [windows]
   before_script:
+    # Service runs as LocalSystem — set HOME/paths to bramlocal's profile
+    - $env:USERPROFILE = "C:\Users\bramlocal"
+    - $env:HOME = "C:\Users\bramlocal"
+    - $env:PATH = "C:\Users\bramlocal\.cargo\bin;C:\Program Files\Git\cmd;$env:PATH"
+    - $env:GIT_SSH_COMMAND = "ssh -i C:\Users\bramlocal\.ssh\id_ed25519_ci -o StrictHostKeyChecking=accept-new"
     - |
       if (Test-Path ".git") {
         git remote set-url origin $env:GIT_SSH_URL 2>$null
@@ -186,18 +191,11 @@ build-windows-x86_64:
         git clone $env:GIT_SSH_URL .
       }
     - git checkout $env:CI_COMMIT_SHA
-    - |
-      $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-      if (!(Get-Command rustc -ErrorAction SilentlyContinue)) {
-        Write-Host "Installing Rust..."
-        Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "$env:TEMP\rustup-init.exe"
-        & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable
-        $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-      }
     - rustc --version
   script:
     - |
-      $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+      $env:PATH = "C:\Users\bramlocal\.cargo\bin;$env:PATH"
+      $env:USERPROFILE = "C:\Users\bramlocal"
       cd rust
       cargo build --release
       cd ..
