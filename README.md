@@ -289,16 +289,16 @@ rust/
     skin.xml                Button coordinate reference
 cpp/
   CMakeLists.txt
-  src/                      C++ implementation (Windows only)
+  src/                      C++ implementation (Windows; gc_report.hpp and gc_mapping.hpp are portable)
   test/
-    test_gc_mapping.cpp     42 portable unit tests
+    test_gc_mapping.cpp     37 portable unit tests against the real gc_mapping.hpp
 ```
 
 ---
 
 ## Testing
 
-### Rust tests (80 tests)
+### Rust tests (78 tests)
 
 ```bash
 cd rust
@@ -307,18 +307,19 @@ cargo test
 
 Tests cover:
 - Axis conversion (center, extremes, inversion, clamping, symmetry)
-- Hat switch / D-pad translation (all 8 directions + neutral)
+- D-pad bit translation (4 directions, diagonals, released)
+- Both analog triggers (high/low nibble of the trigger byte)
 - Full GC → GamepadState mapping (every button, sticks, triggers)
 - macOS HID report builder (byte layout, endianness, Y-axis negation)
 - Constant consistency (XInput bit positions, no overlap, gc_btn uniqueness)
 - Struct parsing (`GcRawReport::from_bytes`, defaults)
 
-### C++ tests (42 tests)
+### C++ tests (37 tests)
 
 ```bash
 # Cross-platform (no Windows SDK required):
 cd cpp/test
-g++ -std=c++17 -Wall -Wextra -Werror -o test_gc_mapping test_gc_mapping.cpp
+g++ -std=c++17 -Wall -Wextra -Werror -I../src -o test_gc_mapping test_gc_mapping.cpp
 ./test_gc_mapping
 
 # Via CMake (Windows):

@@ -8,7 +8,7 @@
 //
 // Build & run:
 //   Windows (MSVC):  cmake --build build --target gc_mapping_tests && ctest
-//   Cross-platform:  g++ -std=c++17 -I../src -Istubs -o test_gc_mapping test_gc_mapping.cpp && ./test_gc_mapping
+//   Cross-platform:  g++ -std=c++17 -I../src -o test_gc_mapping test_gc_mapping.cpp && ./test_gc_mapping
 
 #include <cassert>
 #include <cstdio>
@@ -50,106 +50,12 @@ constexpr USHORT XUSB_GAMEPAD_B             = 0x2000;
 constexpr USHORT XUSB_GAMEPAD_X             = 0x4000;
 constexpr USHORT XUSB_GAMEPAD_Y             = 0x8000;
 
-// Stub for GCRawReport (we redefine it here to avoid Windows.h dependency)
-#pragma pack(push, 1)
-struct GCRawReport {
-    uint8_t report_id;
-    uint8_t buttons;
-    uint8_t dpad;
-    uint8_t left_x;
-    uint8_t left_y;
-    uint8_t cstick_x;
-    uint8_t cstick_y;
-    uint8_t l_trigger;
-};
-#pragma pack(pop)
+#endif // !_WIN32
 
-// ── Inline the mapping functions directly (header-only) ─────────────────────
-// We can't #include gc_mapping.hpp because it #includes hid_reader.hpp which
-// needs <Windows.h>.  Instead we duplicate the pure-math functions here.  This
-// is intentional: the tests validate the ALGORITHM, and the constants are kept
-// in sync by the static_asserts at the bottom of this file.
-
-namespace GcBit {
-    constexpr uint8_t A      = 0;
-    constexpr uint8_t B      = 1;
-    constexpr uint8_t X      = 2;
-    constexpr uint8_t Y      = 3;
-    constexpr uint8_t Z      = 4;
-    constexpr uint8_t R_DIG  = 5;
-    constexpr uint8_t L_DIG  = 6;
-    constexpr uint8_t START  = 7;
-}
-
-namespace GcHat {
-    constexpr uint8_t N       = 0;
-    constexpr uint8_t NE      = 1;
-    constexpr uint8_t E       = 2;
-    constexpr uint8_t SE      = 3;
-    constexpr uint8_t S       = 4;
-    constexpr uint8_t SW      = 5;
-    constexpr uint8_t W       = 6;
-    constexpr uint8_t NW      = 7;
-    [[maybe_unused]] constexpr uint8_t NEUTRAL = 8;
-}
-
-#include <algorithm>
-
-inline int16_t AxisToXInput(uint8_t raw, bool invert = false) {
-    int val = static_cast<int>(raw) - 128;
-    if (invert) val = -val;
-    val = val * 258;
-    return static_cast<int16_t>(std::clamp(val, -32768, 32767));
-}
-
-inline uint8_t TriggerToXInput(uint8_t raw) { return raw; }
-
-inline USHORT HatToXInput(uint8_t hat) {
-    USHORT dpad = 0;
-    switch (hat & 0x0F) {
-        case GcHat::N:  dpad = XUSB_GAMEPAD_DPAD_UP;                              break;
-        case GcHat::NE: dpad = XUSB_GAMEPAD_DPAD_UP   | XUSB_GAMEPAD_DPAD_RIGHT; break;
-        case GcHat::E:  dpad = XUSB_GAMEPAD_DPAD_RIGHT;                           break;
-        case GcHat::SE: dpad = XUSB_GAMEPAD_DPAD_DOWN  | XUSB_GAMEPAD_DPAD_RIGHT; break;
-        case GcHat::S:  dpad = XUSB_GAMEPAD_DPAD_DOWN;                            break;
-        case GcHat::SW: dpad = XUSB_GAMEPAD_DPAD_DOWN  | XUSB_GAMEPAD_DPAD_LEFT;  break;
-        case GcHat::W:  dpad = XUSB_GAMEPAD_DPAD_LEFT;                            break;
-        case GcHat::NW: dpad = XUSB_GAMEPAD_DPAD_UP   | XUSB_GAMEPAD_DPAD_LEFT;  break;
-        default:        dpad = 0; break;
-    }
-    return dpad;
-}
-
-inline XUSB_REPORT MapGcToXInput(const GCRawReport& gc) {
-    XUSB_REPORT x{};
-    const uint8_t btn = gc.buttons;
-    auto bit = [&](uint8_t b) -> bool { return (btn >> b) & 1; };
-
-    if (bit(GcBit::A))     x.wButtons |= XUSB_GAMEPAD_A;
-    if (bit(GcBit::B))     x.wButtons |= XUSB_GAMEPAD_B;
-    if (bit(GcBit::X))     x.wButtons |= XUSB_GAMEPAD_X;
-    if (bit(GcBit::Y))     x.wButtons |= XUSB_GAMEPAD_Y;
-    if (bit(GcBit::Z))     x.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
-    if (bit(GcBit::L_DIG)) x.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
-    if (bit(GcBit::R_DIG)) x.wButtons |= XUSB_GAMEPAD_RIGHT_THUMB;
-    if (bit(GcBit::START)) x.wButtons |= XUSB_GAMEPAD_START;
-    x.wButtons |= HatToXInput(gc.dpad & 0x0F);
-
-    x.sThumbLX = AxisToXInput(gc.left_x,    false);
-    x.sThumbLY = AxisToXInput(gc.left_y,    true);
-    x.sThumbRX = AxisToXInput(gc.cstick_x,  false);
-    x.sThumbRY = AxisToXInput(gc.cstick_y,  true);
-
-    x.bLeftTrigger  = TriggerToXInput(gc.l_trigger);
-    x.bRightTrigger = 0;
-    return x;
-}
-
-#else
-// On Windows, include the real headers
-#include "hid_reader.hpp"
+// The real mapping (on Windows it pulls in <Windows.h> and ViGEm itself).
+// Earlier versions duplicated the mapping here, so these tests checked a copy
+// instead of the code the driver runs.
 #include "gc_mapping.hpp"
-#endif // _WIN32
 
 // ── Test harness (minimal, no external dependencies) ────────────────────────
 
@@ -205,12 +111,12 @@ static GCRawReport idle_report() {
     GCRawReport r{};
     r.report_id = 0x00;
     r.buttons   = 0x00;
-    r.dpad      = 0x08; // neutral
+    r.dpad      = 0x00; // released
     r.left_x    = 0x80;
     r.left_y    = 0x80;
     r.cstick_x  = 0x80;
     r.cstick_y  = 0x80;
-    r.l_trigger = 0x00;
+    r.triggers  = 0x00;
     return r;
 }
 
@@ -259,52 +165,30 @@ TEST(axis_symmetry) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// HatToXInput tests
+// DpadToXInput tests (byte values measured on the adapter)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-TEST(hat_north) {
-    ASSERT_EQ(HatToXInput(0), XUSB_GAMEPAD_DPAD_UP);
+TEST(dpad_released_is_no_direction) {
+    ASSERT_EQ(DpadToXInput(0x00), 0);
 }
 
-TEST(hat_northeast) {
-    ASSERT_EQ(HatToXInput(1), (USHORT)(XUSB_GAMEPAD_DPAD_UP | XUSB_GAMEPAD_DPAD_RIGHT));
+TEST(dpad_single_directions) {
+    ASSERT_EQ(DpadToXInput(0x08), XUSB_GAMEPAD_DPAD_UP);
+    ASSERT_EQ(DpadToXInput(0x02), XUSB_GAMEPAD_DPAD_RIGHT);
+    ASSERT_EQ(DpadToXInput(0x04), XUSB_GAMEPAD_DPAD_DOWN);
+    ASSERT_EQ(DpadToXInput(0x01), XUSB_GAMEPAD_DPAD_LEFT);
 }
 
-TEST(hat_east) {
-    ASSERT_EQ(HatToXInput(2), XUSB_GAMEPAD_DPAD_RIGHT);
+TEST(dpad_diagonals) {
+    ASSERT_EQ(DpadToXInput(0x0A), (USHORT)(XUSB_GAMEPAD_DPAD_UP   | XUSB_GAMEPAD_DPAD_RIGHT));
+    ASSERT_EQ(DpadToXInput(0x09), (USHORT)(XUSB_GAMEPAD_DPAD_UP   | XUSB_GAMEPAD_DPAD_LEFT));
+    ASSERT_EQ(DpadToXInput(0x06), (USHORT)(XUSB_GAMEPAD_DPAD_DOWN | XUSB_GAMEPAD_DPAD_RIGHT));
+    ASSERT_EQ(DpadToXInput(0x05), (USHORT)(XUSB_GAMEPAD_DPAD_DOWN | XUSB_GAMEPAD_DPAD_LEFT));
 }
 
-TEST(hat_southeast) {
-    ASSERT_EQ(HatToXInput(3), (USHORT)(XUSB_GAMEPAD_DPAD_DOWN | XUSB_GAMEPAD_DPAD_RIGHT));
-}
-
-TEST(hat_south) {
-    ASSERT_EQ(HatToXInput(4), XUSB_GAMEPAD_DPAD_DOWN);
-}
-
-TEST(hat_southwest) {
-    ASSERT_EQ(HatToXInput(5), (USHORT)(XUSB_GAMEPAD_DPAD_DOWN | XUSB_GAMEPAD_DPAD_LEFT));
-}
-
-TEST(hat_west) {
-    ASSERT_EQ(HatToXInput(6), XUSB_GAMEPAD_DPAD_LEFT);
-}
-
-TEST(hat_northwest) {
-    ASSERT_EQ(HatToXInput(7), (USHORT)(XUSB_GAMEPAD_DPAD_UP | XUSB_GAMEPAD_DPAD_LEFT));
-}
-
-TEST(hat_neutral_8) {
-    ASSERT_EQ(HatToXInput(8), 0);
-}
-
-TEST(hat_neutral_0xF) {
-    ASSERT_EQ(HatToXInput(0x0F), 0);
-}
-
-TEST(hat_high_nibble_masked) {
-    // 0xF2 should give East (hat value 2 after masking)
-    ASSERT_EQ(HatToXInput(0xF2), XUSB_GAMEPAD_DPAD_RIGHT);
+TEST(dpad_high_nibble_ignored) {
+    ASSERT_EQ(DpadToXInput(0xF0), 0);
+    ASSERT_EQ(DpadToXInput(0xF8), XUSB_GAMEPAD_DPAD_UP);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -394,17 +278,23 @@ TEST(mapping_all_buttons) {
     ASSERT_NE(x.wButtons & XUSB_GAMEPAD_START, 0);
 }
 
-TEST(mapping_dpad_north) {
+TEST(mapping_dpad_idle_holds_nothing) {
+    auto x = MapGcToXInput(idle_report());
+    ASSERT_EQ(x.wButtons & (XUSB_GAMEPAD_DPAD_UP | XUSB_GAMEPAD_DPAD_DOWN |
+                            XUSB_GAMEPAD_DPAD_LEFT | XUSB_GAMEPAD_DPAD_RIGHT), 0);
+}
+
+TEST(mapping_dpad_up) {
     auto gc = idle_report();
-    gc.dpad = 0; // N
+    gc.dpad = GcDpad::UP;
     auto x = MapGcToXInput(gc);
     ASSERT_NE(x.wButtons & XUSB_GAMEPAD_DPAD_UP, 0);
     ASSERT_EQ(x.wButtons & XUSB_GAMEPAD_DPAD_DOWN, 0);
 }
 
-TEST(mapping_dpad_south) {
+TEST(mapping_dpad_down) {
     auto gc = idle_report();
-    gc.dpad = 4; // S
+    gc.dpad = GcDpad::DOWN;
     auto x = MapGcToXInput(gc);
     ASSERT_NE(x.wButtons & XUSB_GAMEPAD_DPAD_DOWN, 0);
     ASSERT_EQ(x.wButtons & XUSB_GAMEPAD_DPAD_UP, 0);
@@ -444,19 +334,28 @@ TEST(mapping_cstick) {
     ASSERT_TRUE(x.sThumbRY > 0);
 }
 
-TEST(mapping_trigger) {
+TEST(mapping_l_trigger_is_high_nibble) {
     auto gc = idle_report();
-    gc.l_trigger = 200;
+    gc.triggers = 0xD0;          // L at 13 of 15
     auto x = MapGcToXInput(gc);
-    ASSERT_EQ(x.bLeftTrigger, 200);
+    ASSERT_EQ(x.bLeftTrigger, 221);
     ASSERT_EQ(x.bRightTrigger, 0);
 }
 
-TEST(mapping_trigger_full) {
+TEST(mapping_r_trigger_is_low_nibble) {
     auto gc = idle_report();
-    gc.l_trigger = 255;
+    gc.triggers = 0x06;          // R at 6 of 15: used to leak into L as 6
+    auto x = MapGcToXInput(gc);
+    ASSERT_EQ(x.bLeftTrigger, 0);
+    ASSERT_EQ(x.bRightTrigger, 102);
+}
+
+TEST(mapping_both_triggers_full) {
+    auto gc = idle_report();
+    gc.triggers = 0xFF;
     auto x = MapGcToXInput(gc);
     ASSERT_EQ(x.bLeftTrigger, 255);
+    ASSERT_EQ(x.bRightTrigger, 255);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -476,7 +375,7 @@ TEST(report_struct_default_zeroed) {
     ASSERT_EQ(r.left_y, 0);
     ASSERT_EQ(r.cstick_x, 0);
     ASSERT_EQ(r.cstick_y, 0);
-    ASSERT_EQ(r.l_trigger, 0);
+    ASSERT_EQ(r.triggers, 0);
 }
 
 TEST(report_byte_layout) {
@@ -491,7 +390,9 @@ TEST(report_byte_layout) {
     ASSERT_EQ(r.left_y,    0x20);
     ASSERT_EQ(r.cstick_x,  0x30);
     ASSERT_EQ(r.cstick_y,  0x40);
-    ASSERT_EQ(r.l_trigger,  0xAB);
+    ASSERT_EQ(r.triggers,  0xAB);
+    ASSERT_EQ(r.LAnalog(), 0xA * 17);
+    ASSERT_EQ(r.RAnalog(), 0xB * 17);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -521,9 +422,9 @@ TEST(gc_bit_constants) {
     ASSERT_EQ(GcBit::B,     1);
     ASSERT_EQ(GcBit::X,     2);
     ASSERT_EQ(GcBit::Y,     3);
-    ASSERT_EQ(GcBit::Z,     4);
+    ASSERT_EQ(GcBit::L_DIG, 4);   // measured: was swapped with Z
     ASSERT_EQ(GcBit::R_DIG, 5);
-    ASSERT_EQ(GcBit::L_DIG, 6);
+    ASSERT_EQ(GcBit::Z,     6);
     ASSERT_EQ(GcBit::START, 7);
 }
 

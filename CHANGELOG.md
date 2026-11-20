@@ -14,12 +14,15 @@ All notable changes to this project will be documented in this file.
   Down 0x04, Up 0x08; 0x00 released), as measured on the Skilzz adapter. It was read
   as a hat switch, so the resting value 0x00 held D-pad Up for as long as the driver
   ran. Applies to the virtual gamepad, `--test` output and the GUI visualizer.
-  The Windows-only C++ driver still uses the hat decoding.
 - Rust: Z and the digital L click were swapped (L click = bit 4, Z = bit 6).
 - Rust: the trigger byte holds both analog triggers (high nibble L, low nibble R,
   0-15 each). It was read as one L trigger 0-255, so R leaked into L as 1-15 and
   the virtual gamepad's right trigger was always 0. Both are now scaled to 0-255;
   the GUI shows an R analog bar.
+- C++ (Windows driver): the same three fixes (D-pad bits, Z/L click, both analog
+  triggers). The report struct moved to a portable `gc_report.hpp`, and the unit
+  tests now include the real `gc_mapping.hpp` instead of a duplicated copy that
+  could drift; the CMake test target got the include paths it needs.
 
 ## [1.0.0] - 2026-03-15
 
