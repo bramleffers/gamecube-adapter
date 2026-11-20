@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `moonlight/`: SDL controller mapping for the adapter plus an installer (LaunchAgent)
+  so Moonlight on macOS uses the adapter directly, without the driver. Tested in-game
+  through Moonlight 6.2, Sunshine and a Switch emulator.
+
 ### Fixed
 - Rust: the D-pad byte is decoded as one bit per direction (Left 0x01, Right 0x02,
   Down 0x04, Up 0x08; 0x00 released), as measured on the Skilzz adapter. It was read

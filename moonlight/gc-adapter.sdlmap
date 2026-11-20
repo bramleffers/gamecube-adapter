@@ -1,0 +1,19 @@
+# SDL game controller mapping for the Skilzz GameCube USB adapter (VID 0B43 / PID 0005),
+# as SDL 3 sees it on macOS through its IOKit joystick backend
+# (Moonlight 6.2 = sdl2-compat on SDL 3.4). Measured and tested in-game 2026-11-20.
+#
+# Tuned for Nintendo games streamed with Moonlight -> Sunshine (virtual Xbox 360 pad)
+# -> a Switch emulator that maps the Xbox pad by position. Result in the game:
+#   GC A/B/X/Y      -> Switch A/B/X/Y  (A<->B and X<->Y are crossed on the Xbox side)
+#   L / R analog    -> ZL / ZR
+#   L / R click     -> L / R           (the click at the end of the trigger travel)
+#   Z               -> Minus
+#   Start           -> Plus
+#   control stick, C-stick, D-pad -> left stick, right stick, D-pad
+# For PC games that expect GC A = Xbox A, use a:b0,b:b1,x:b2,y:b3 instead.
+#
+# SDL indices: b0 A, b1 B, b2 X, b3 Y, b4 L click, b5 R click, b6 Z, b7 Start,
+# b8-b11 D-pad left/right/down/up; a0/a1 control stick, a5/a2 C-stick X/Y,
+# a4 L analog, a3 R analog (SDL sorts axes by HID usage). The GUID contains a CRC of
+# the adapter's name (3dff).
+03003dff430b00000500000012190000,GameCube Adapter (Skilzz),a:b1,b:b0,x:b3,y:b2,start:b7,leftshoulder:b4,rightshoulder:b5,back:b6,dpleft:b8,dpright:b9,dpdown:b10,dpup:b11,leftx:a0,lefty:a1,rightx:a5,righty:a2,lefttrigger:a4,righttrigger:a3,platform:Mac OS X,

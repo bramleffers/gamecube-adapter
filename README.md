@@ -152,6 +152,31 @@ gamepad.  SDL2 (which Steam and most modern Linux games use) picks it up
 automatically.  In Steam, go to **Big Picture → Controller Settings** and
 enable **Generic Gamepad Support** if needed.
 
+### Moonlight on macOS (no driver needed)
+
+To stream games to another PC with [Moonlight](https://moonlight-stream.org), you
+don't need the driver at all: Moonlight's SDL reads the adapter directly once it has a
+controller mapping. On the host (Sunshine), the adapter then shows up as an Xbox 360
+controller.
+
+```bash
+bash moonlight/install-moonlight-mapping.sh               # once; survives reboots
+bash moonlight/install-moonlight-mapping.sh --uninstall
+```
+
+Then quit and reopen Moonlight. Its log (`/tmp/Moonlight-*.log`) shows
+`Gamepad 0 (player 0) is: GameCube Adapter (Skilzz)` when a stream starts.
+
+- The mapping is in [`moonlight/gc-adapter.sdlmap`](moonlight/gc-adapter.sdlmap). It is
+  tuned for Switch emulators that map an Xbox pad by position: GC A/B/X/Y become Switch
+  A/B/X/Y, analog L/R become ZL/ZR, the L/R clicks become L/R, Z becomes Minus, and
+  Start becomes Plus.
+- The installer also sets `SDL_JOYSTICK_MFI=0`. Without it, Apple's GameController layer
+  claims the adapter and SDL never lists it.
+- **Don't run the driver at the same time.** It opens the adapter exclusively.
+- Moonlight only forwards controller input while its window is in front, unless
+  "process gamepad input in the background" is on.
+
 ---
 
 ## CLI flags
