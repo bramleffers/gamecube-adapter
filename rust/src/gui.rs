@@ -16,7 +16,7 @@ use std::sync::{
     Arc, Mutex,
 };
 
-use crate::gc_mapping::gc_btn;
+use crate::gc_mapping::{gc_btn, gc_dpad};
 use crate::hid_reader::GcRawReport;
 
 // ── Source image dimensions (pixels) ─────────────────────────────────────────
@@ -41,6 +41,9 @@ const TRIG_R_BR: (f32, f32) = (638.0, 44.0);
 // Analog bar behind trigger text
 const BAR_L_TL: (f32, f32) = ( 40.0,  4.0);
 const BAR_L_BR: (f32, f32) = (210.0, 12.0);
+// R analog bar: the L bar shifted by the same 410 px as the trigger rects.
+const BAR_R_TL: (f32, f32) = (450.0,  4.0);
+const BAR_R_BR: (f32, f32) = (620.0, 12.0);
 
 // Default stick centers and ranges (image pixel space).
 // These are the values used if no gc_overlay.cfg file exists.
@@ -361,8 +364,8 @@ fn paint(
             Color32::from_rgba_unmultiplied(200, 180, 255, 160),
         );
     }
-    if r.l_trigger > 0 {
-        let fill = r.l_trigger as f32 / 255.0;
+    if r.l_analog() > 0 {
+        let fill = r.l_analog() as f32 / 255.0;
         let bar_tl = pt(BAR_L_TL.0, BAR_L_TL.1);
         let bar_br = pt(BAR_L_TL.0 + (BAR_L_BR.0 - BAR_L_TL.0) * fill,
                         BAR_L_BR.1);
@@ -382,22 +385,33 @@ fn paint(
             Color32::from_rgba_unmultiplied(200, 180, 255, 160),
         );
     }
+    if r.r_analog() > 0 {
+        let fill = r.r_analog() as f32 / 255.0;
+        let bar_tl = pt(BAR_R_TL.0, BAR_R_TL.1);
+        let bar_br = pt(BAR_R_TL.0 + (BAR_R_BR.0 - BAR_R_TL.0) * fill,
+                        BAR_R_BR.1);
+        painter.rect_filled(
+            Rect::from_min_max(bar_tl, bar_br),
+            Rounding::same(2.0 * sc),
+            Color32::from_rgba_unmultiplied(180, 150, 255, 200),
+        );
+    }
 
     // ── D-pad ────────────────────────────────────────────────────────────────
-    let hat = r.dpad & 0x0F;
-    if matches!(hat, 0 | 1 | 7) {
+    // One bit per direction (see gc_dpad), not a hat switch.
+    if r.dpad & gc_dpad::UP != 0 {
         painter.circle_filled(pt(DPAD_U.0, DPAD_U.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 3 | 4 | 5) {
+    if r.dpad & gc_dpad::DOWN != 0 {
         painter.circle_filled(pt(DPAD_D.0, DPAD_D.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 5 | 6 | 7) {
+    if r.dpad & gc_dpad::LEFT != 0 {
         painter.circle_filled(pt(DPAD_L.0, DPAD_L.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 1 | 2 | 3) {
+    if r.dpad & gc_dpad::RIGHT != 0 {
         painter.circle_filled(pt(DPAD_R.0, DPAD_R.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }

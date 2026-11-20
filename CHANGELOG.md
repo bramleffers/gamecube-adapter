@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Rust: the D-pad byte is decoded as one bit per direction (Left 0x01, Right 0x02,
+  Down 0x04, Up 0x08; 0x00 released), as measured on the Skilzz adapter. It was read
+  as a hat switch, so the resting value 0x00 held D-pad Up for as long as the driver
+  ran. Applies to the virtual gamepad, `--test` output and the GUI visualizer.
+  The Windows-only C++ driver still uses the hat decoding.
+- Rust: Z and the digital L click were swapped (L click = bit 4, Z = bit 6).
+- Rust: the trigger byte holds both analog triggers (high nibble L, low nibble R,
+  0-15 each). It was read as one L trigger 0-255, so R leaked into L as 1-15 and
+  the virtual gamepad's right trigger was always 0. Both are now scaled to 0-255;
+  the GUI shows an R analog bar.
+
 ## [1.0.0] - 2026-03-15
 
 ### Added

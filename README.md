@@ -211,7 +211,8 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 | L (digital) | Left Shoulder LB   |
 | R (digital) | Right Thumb click  |
 | Start       | Start              |
-| L analog    | Left Trigger (0-255)|
+| L analog    | Left Trigger (0-255, from 16 steps)|
+| R analog    | Right Trigger (0-255, from 16 steps)|
 | Left stick  | Left Stick         |
 | C-stick     | Right Stick        |
 | D-pad       | D-pad              |
@@ -221,13 +222,17 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 | Byte | Field      | Notes                                       |
 |------|------------|---------------------------------------------|
 | 0    | Report ID  | 0x00 (stripped by macOS/some Windows backends → 7 bytes) |
-| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
-| 2    | D-pad hat  | 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW; 8+=neutral |
+| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 L_dig=b4 R_dig=b5 Z=b6 Start=b7 |
+| 2    | D-pad bits | Left=0x01 Right=0x02 Down=0x04 Up=0x08; 0x00=released; a diagonal sets two bits (not a hat switch) |
 | 3    | Left X     | 0x00=left  0x80=centre  0xFF=right          |
 | 4    | Left Y     | 0x00=up    0x80=centre  0xFF=down (inverted) |
 | 5    | C-stick X  | same scale                                  |
 | 6    | C-stick Y  | same scale (inverted)                        |
-| 7    | L trigger  | 0x00=off → 0xFF=full                        |
+| 7    | Triggers   | high nibble = L analog, low nibble = R analog, 0-15 each |
+
+Measured on the adapter (2026-11-20) and confirmed by its HID report descriptor:
+12 buttons (8 + the 4 D-pad bits), axes X/Y/Rz/Z (8-bit: LX, LY, CX, CY) and
+Rx/Ry (4-bit: R, L). The L and R clicks only set at the end of the analog travel.
 
 ---
 

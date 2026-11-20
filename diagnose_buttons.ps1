@@ -106,15 +106,20 @@ while ($true) {
 
         # Decode button bits
         $btnByte = $buf[1]
-        $dpadNibble = $buf[2] -band 0x0F
-        $dpadNames = @("N","NE","E","SE","S","SW","W","NW","---","---","---","---","---","---","---","---")
+        # D-pad is one bit per direction (Left=1 Right=2 Down=4 Up=8), 0 = released
+        $dpadStr = ""
+        if ($buf[2] -band 0x08) { $dpadStr += "U" }
+        if ($buf[2] -band 0x04) { $dpadStr += "D" }
+        if ($buf[2] -band 0x01) { $dpadStr += "L" }
+        if ($buf[2] -band 0x02) { $dpadStr += "R" }
+        if ($dpadStr -eq "") { $dpadStr = "-" }
         $bits = ""
         for ($b = 0; $b -lt 8; $b++) {
             $bitVal = if (($btnByte -shr $b) -band 1) { "1" } else { "0" }
             $bits += "b$b=$bitVal "
         }
 
-        Write-Host "$hex  |  $bits  dpad=$($dpadNames[$dpadNibble])  LX=$($buf[3])  LY=$($buf[4])  CX=$($buf[5])  CY=$($buf[6])  LT=$($buf[7])"
+        Write-Host "$hex  |  $bits  dpad=$dpadStr  LX=$($buf[3])  LY=$($buf[4])  CX=$($buf[5])  CY=$($buf[6])  LT=$($buf[7])"
         [Array]::Copy($buf, $prev, 8)
     }
 }

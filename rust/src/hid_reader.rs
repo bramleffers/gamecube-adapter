@@ -15,15 +15,17 @@ pub const GC_PID: u16 = 0x0005;
 /// | Byte | Field         | Notes                                         |
 /// |------|---------------|-----------------------------------------------|
 /// | 0    | Report ID     | Always 0x00                                   |
-/// | 1    | Buttons       | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
-/// | 2    | D-pad hat     | bits 3:0 → 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW; ≥8=neutral |
+/// | 1    | Buttons       | A=b0 B=b1 X=b2 Y=b3 L_dig=b4 R_dig=b5 Z=b6 Start=b7 |
+/// | 2    | D-pad bits    | Left=0x01 Right=0x02 Down=0x04 Up=0x08 (HID buttons 9-12); 0x00=released |
 /// | 3    | Left X        | 0x00=left  0x80=center  0xFF=right            |
 /// | 4    | Left Y        | 0x00=up    0x80=center  0xFF=down (inverted)  |
 /// | 5    | C-stick X     | same scale                                    |
 /// | 6    | C-stick Y     | same scale (inverted)                         |
-/// | 7    | L trigger     | 0x00=off → 0xFF=fully pressed                 |
+/// | 7    | Triggers      | high nibble = L analog, low nibble = R analog, 0-15 each |
 ///
-/// Run `diagnose_buttons.ps1` to confirm bit positions for your unit.
+/// Layout measured on the Skilzz adapter (2026-11-20) and matching its HID report
+/// descriptor: 12 buttons, axes X/Y/Rz/Z (8-bit), then Rx/Ry (4-bit) for R/L.
+/// Run `diagnose_buttons.ps1` or `--test` to confirm bit positions for your unit.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GcRawReport {
     pub report_id: u8,
@@ -33,10 +35,18 @@ pub struct GcRawReport {
     pub left_y:    u8,
     pub cstick_x:  u8,
     pub cstick_y:  u8,
-    pub l_trigger: u8,
+    /// Both analog triggers: high nibble = L, low nibble = R (0-15 each).
+    /// Use `l_analog()` / `r_analog()` for 0-255 values.
+    pub triggers:  u8,
 }
 
 impl GcRawReport {
+    /// L analog trigger, 0-15 scaled to 0-255.
+    pub fn l_analog(&self) -> u8 { (self.triggers >> 4) * 17 }
+
+    /// R analog trigger, 0-15 scaled to 0-255.
+    pub fn r_analog(&self) -> u8 { (self.triggers & 0x0F) * 17 }
+
     /// Parse an 8-byte HID report buffer into a `GcRawReport`.
     ///
     /// On non-macOS platforms this is the primary parsing path for 8-byte reads
@@ -52,7 +62,7 @@ impl GcRawReport {
             left_y:    buf[4],
             cstick_x:  buf[5],
             cstick_y:  buf[6],
-            l_trigger: buf[7],
+            triggers:  buf[7],
         }
     }
 }
@@ -74,7 +84,7 @@ mod tests {
         assert_eq!(r.left_y, 0x80);
         assert_eq!(r.cstick_x, 0x80);
         assert_eq!(r.cstick_y, 0x80);
-        assert_eq!(r.l_trigger, 0x00);
+        assert_eq!(r.triggers, 0x00);
     }
 
     #[test]
@@ -82,7 +92,21 @@ mod tests {
         let buf = [0x00, 0xFF, 0x00, 0x80, 0x80, 0x80, 0x80, 0xFF];
         let r = GcRawReport::from_bytes(&buf);
         assert_eq!(r.buttons, 0xFF);
-        assert_eq!(r.l_trigger, 0xFF);
+        assert_eq!(r.triggers, 0xFF);
+        assert_eq!(r.l_analog(), 255);
+        assert_eq!(r.r_analog(), 255);
+    }
+
+    #[test]
+    fn triggers_split_by_nibble() {
+        // Measured: L fully in = 0xF0, R fully in = 0x0F, L half = 0x80
+        let mut r = GcRawReport::default();
+        r.triggers = 0xF0;
+        assert_eq!((r.l_analog(), r.r_analog()), (255, 0));
+        r.triggers = 0x0F;
+        assert_eq!((r.l_analog(), r.r_analog()), (0, 255));
+        r.triggers = 0x80;
+        assert_eq!((r.l_analog(), r.r_analog()), (136, 0));
     }
 
     #[test]
@@ -106,7 +130,7 @@ mod tests {
         assert_eq!(r.left_y, 0);
         assert_eq!(r.cstick_x, 0);
         assert_eq!(r.cstick_y, 0);
-        assert_eq!(r.l_trigger, 0);
+        assert_eq!(r.triggers, 0);
     }
 
     #[test]
@@ -167,7 +191,7 @@ impl HidReader {
                             left_y:    buf[3],
                             cstick_x:  buf[4],
                             cstick_y:  buf[5],
-                            l_trigger: buf[6],
+                            triggers:  buf[6],
                         });
                     }
                     #[cfg(not(target_os = "macos"))]
@@ -183,7 +207,7 @@ impl HidReader {
                                 left_y:    buf[3],
                                 cstick_x:  buf[4],
                                 cstick_y:  buf[5],
-                                l_trigger: buf[6],
+                                triggers:  buf[6],
                             });
                         }
                     }
