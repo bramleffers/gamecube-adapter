@@ -15,13 +15,13 @@ pub const GC_PID: u16 = 0x0005;
 /// | Byte | Field         | Notes                                         |
 /// |------|---------------|-----------------------------------------------|
 /// | 0    | Report ID     | Always 0x00                                   |
-/// | 1    | Buttons       | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
-/// | 2    | D-pad hat     | bits 3:0 → 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW; ≥8=neutral |
+/// | 1    | Buttons       | A=b0 B=b1 X=b2 Y=b3 L_dig=b4 R_dig=b5 Z=b6 Start=b7 |
+/// | 2    | D-pad bitmask | Left=0x01 Right=0x02 Down=0x04 Up=0x08; 0x00=neutral |
 /// | 3    | Left X        | 0x00=left  0x80=center  0xFF=right            |
 /// | 4    | Left Y        | 0x00=up    0x80=center  0xFF=down (inverted)  |
 /// | 5    | C-stick X     | same scale                                    |
 /// | 6    | C-stick Y     | same scale (inverted)                         |
-/// | 7    | L trigger     | 0x00=off → 0xFF=fully pressed                 |
+/// | 7    | Triggers      | high nibble = L analog, low nibble = R analog (0x0–0xF) |
 ///
 /// Run `diagnose_buttons.ps1` to confirm bit positions for your unit.
 #[derive(Debug, Clone, Copy, Default)]

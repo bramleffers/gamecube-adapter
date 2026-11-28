@@ -4,6 +4,8 @@
 //! Prerequisites:
 //!   ViGEm Bus Driver — https://github.com/nefarius/ViGEmBus/releases
 
+use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+
 use vigem_client::{Client, TargetId, Xbox360Wired, XButtons, XGamepad};
 
 use super::GamepadOutput;
@@ -11,6 +13,8 @@ use crate::gc_mapping::GamepadState;
 
 pub struct VigemOutput {
     pad: Xbox360Wired<Client>,
+    /// Strongest of the two XInput motors the game last requested.
+    rumble: Arc<AtomicU8>,
 }
 
 impl VigemOutput {
@@ -31,7 +35,20 @@ impl VigemOutput {
         pad.plugin().map_err(|e| format!("vigem plugin: {e}"))?;
         pad.wait_ready().map_err(|e| format!("vigem wait_ready: {e}"))?;
 
-        Ok(Self { pad })
+        // Rumble: ViGEm hands us every XInputSetState a game sends to the
+        // virtual pad. The thread ends by itself when the pad is unplugged.
+        let rumble = Arc::new(AtomicU8::new(0));
+        match pad.request_notification() {
+            Ok(req) => {
+                let level = Arc::clone(&rumble);
+                req.spawn_thread(move |_, n| {
+                    level.store(n.large_motor.max(n.small_motor), Ordering::Relaxed);
+                });
+            }
+            Err(e) => eprintln!("[WARN] Rumble unavailable (vigem notification): {e}"),
+        }
+
+        Ok(Self { pad, rumble })
     }
 }
 
@@ -50,5 +67,9 @@ impl GamepadOutput for VigemOutput {
         };
         self.pad.update(&gamepad)
             .map_err(|e| format!("vigem update: {e}"))
+    }
+
+    fn rumble_level(&self) -> u8 {
+        self.rumble.load(Ordering::Relaxed)
     }
 }

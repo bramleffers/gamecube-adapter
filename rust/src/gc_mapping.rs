@@ -12,10 +12,20 @@ pub mod gc_btn {
     pub const B:     u8 = 1;
     pub const X:     u8 = 2;
     pub const Y:     u8 = 3;
-    pub const Z:     u8 = 4;   // → mapped to RB (Right Shoulder)
-    pub const R_DIG: u8 = 5;   // digital R trigger → Right Thumb click
-    pub const L_DIG: u8 = 6;   // digital L trigger → LB (Left Shoulder)
+    pub const L_DIG: u8 = 4;   // digital L trigger (full press) → LB (Left Shoulder)
+    pub const R_DIG: u8 = 5;   // digital R trigger (full press) → Right Thumb click
+    pub const Z:     u8 = 6;   // → mapped to RB (Right Shoulder)
     pub const START: u8 = 7;
+}
+
+// ── D-pad bits in HID report byte 2 ──────────────────────────────────────────
+// The D-pad is a plain bitmask (0x00 = neutral), not a hat switch.
+// Diagonals set two bits, e.g. Down+Left = 0x05.
+pub mod gc_dpad {
+    pub const LEFT:  u8 = 0x01;
+    pub const RIGHT: u8 = 0x02;
+    pub const DOWN:  u8 = 0x04;
+    pub const UP:    u8 = 0x08;
 }
 
 // ── Generic button bitmask constants (XInput-compatible bit layout) ───────────
@@ -71,20 +81,20 @@ fn axis(raw: u8, invert: bool) -> i16 {
     (v * 258).clamp(-32768, 32767) as i16
 }
 
-/// Convert a GC hat-switch nibble to a `btn::DPAD_*` bitmask.
-fn hat_bits(hat: u8) -> u16 {
-    match hat & 0x0F {
-        0 => btn::DPAD_UP,
-        1 => btn::DPAD_UP    | btn::DPAD_RIGHT,
-        2 => btn::DPAD_RIGHT,
-        3 => btn::DPAD_DOWN  | btn::DPAD_RIGHT,
-        4 => btn::DPAD_DOWN,
-        5 => btn::DPAD_DOWN  | btn::DPAD_LEFT,
-        6 => btn::DPAD_LEFT,
-        7 => btn::DPAD_UP    | btn::DPAD_LEFT,
-        _ => 0, // neutral
-    }
+/// Convert the GC D-pad bitmask (report byte 2) to `btn::DPAD_*` flags.
+fn dpad_bits(dpad: u8) -> u16 {
+    let mut out = 0;
+    if dpad & gc_dpad::UP    != 0 { out |= btn::DPAD_UP; }
+    if dpad & gc_dpad::DOWN  != 0 { out |= btn::DPAD_DOWN; }
+    if dpad & gc_dpad::LEFT  != 0 { out |= btn::DPAD_LEFT; }
+    if dpad & gc_dpad::RIGHT != 0 { out |= btn::DPAD_RIGHT; }
+    out
 }
+
+/// Report byte 7 packs both analog triggers as 4-bit values:
+/// high nibble = L, low nibble = R. Scale 0..15 to 0..255.
+pub fn trigger_l(b: u8) -> u8 { (b >> 4) * 17 }
+pub fn trigger_r(b: u8) -> u8 { (b & 0x0F) * 17 }
 
 // ── Main mapping ──────────────────────────────────────────────────────────────
 /// GameCube → generic XInput-compatible mapping:
@@ -99,14 +109,15 @@ fn hat_bits(hat: u8) -> u16 {
 /// | L (digital) | btn::LB                |
 /// | R (digital) | btn::RTHUMB            |
 /// | Start       | btn::START             |
-/// | L analog    | lt (0–255)             |
+/// | L analog    | lt (byte 7 high nibble)|
+/// | R analog    | rt (byte 7 low nibble) |
 /// | Left stick  | lx / ly               |
 /// | C-stick     | rx / ry               |
 /// | D-pad       | DPAD_UP/DOWN/LEFT/RIGHT|
 pub fn map_gc_to_gamepad(gc: &GcRawReport) -> GamepadState {
     let bit = |b: u8| -> bool { (gc.buttons >> b) & 1 == 1 };
 
-    let mut buttons = hat_bits(gc.dpad & 0x0F);
+    let mut buttons = dpad_bits(gc.dpad);
     if bit(gc_btn::A)     { buttons |= btn::A; }
     if bit(gc_btn::B)     { buttons |= btn::B; }
     if bit(gc_btn::X)     { buttons |= btn::X; }
@@ -122,8 +133,8 @@ pub fn map_gc_to_gamepad(gc: &GcRawReport) -> GamepadState {
         ly: axis(gc.left_y,   true),
         rx: axis(gc.cstick_x, false),
         ry: axis(gc.cstick_y, true),
-        lt: gc.l_trigger,
-        rt: 0, // adapter exposes only one analog trigger channel
+        lt: trigger_l(gc.l_trigger),
+        rt: trigger_r(gc.l_trigger),
     }
 }
 
@@ -136,16 +147,21 @@ pub fn print_report(r: &GcRawReport) {
     );
 
     let bit = |b: u8| if (r.buttons >> b) & 1 == 1 { '1' } else { '0' };
-    let hat_names = ["N","NE","E","SE","S","SW","W","NW","---"];
-    let hat_str   = hat_names.get((r.dpad & 0x0F) as usize).unwrap_or(&"---");
+    let mut dpad_str = String::new();
+    if r.dpad & gc_dpad::UP    != 0 { dpad_str.push('U'); }
+    if r.dpad & gc_dpad::DOWN  != 0 { dpad_str.push('D'); }
+    if r.dpad & gc_dpad::LEFT  != 0 { dpad_str.push('L'); }
+    if r.dpad & gc_dpad::RIGHT != 0 { dpad_str.push('R'); }
+    if dpad_str.is_empty() { dpad_str.push('-'); }
 
     println!(
-        "A={} B={} X={} Y={} Z={} R={} L={} Start={}  Dpad={}  \
-         LX={:3} LY={:3}  CX={:3} CY={:3}  LT={:3}",
+        "A={} B={} X={} Y={} Z={} R={} L={} Start={}  Dpad={:<2}  \
+         LX={:3} LY={:3}  CX={:3} CY={:3}  LT={:3} RT={:3}",
         bit(gc_btn::A), bit(gc_btn::B), bit(gc_btn::X), bit(gc_btn::Y),
         bit(gc_btn::Z), bit(gc_btn::R_DIG), bit(gc_btn::L_DIG), bit(gc_btn::START),
-        hat_str,
-        r.left_x, r.left_y, r.cstick_x, r.cstick_y, r.l_trigger,
+        dpad_str,
+        r.left_x, r.left_y, r.cstick_x, r.cstick_y,
+        trigger_l(r.l_trigger), trigger_r(r.l_trigger),
     );
 }
 
@@ -204,62 +220,51 @@ mod tests {
         assert_eq!(pos, -neg);
     }
 
-    // ── hat_bits() tests ─────────────────────────────────────────────────────
+    // ── dpad_bits() tests (values measured on a real adapter) ────────────────
 
     #[test]
-    fn hat_north() {
-        assert_eq!(hat_bits(0), btn::DPAD_UP);
+    fn dpad_neutral() {
+        assert_eq!(dpad_bits(0x00), 0);
     }
 
     #[test]
-    fn hat_northeast() {
-        assert_eq!(hat_bits(1), btn::DPAD_UP | btn::DPAD_RIGHT);
+    fn dpad_up() {
+        assert_eq!(dpad_bits(0x08), btn::DPAD_UP);
     }
 
     #[test]
-    fn hat_east() {
-        assert_eq!(hat_bits(2), btn::DPAD_RIGHT);
+    fn dpad_right() {
+        assert_eq!(dpad_bits(0x02), btn::DPAD_RIGHT);
     }
 
     #[test]
-    fn hat_southeast() {
-        assert_eq!(hat_bits(3), btn::DPAD_DOWN | btn::DPAD_RIGHT);
+    fn dpad_down() {
+        assert_eq!(dpad_bits(0x04), btn::DPAD_DOWN);
     }
 
     #[test]
-    fn hat_south() {
-        assert_eq!(hat_bits(4), btn::DPAD_DOWN);
+    fn dpad_left() {
+        assert_eq!(dpad_bits(0x01), btn::DPAD_LEFT);
     }
 
     #[test]
-    fn hat_southwest() {
-        assert_eq!(hat_bits(5), btn::DPAD_DOWN | btn::DPAD_LEFT);
+    fn dpad_diagonals() {
+        assert_eq!(dpad_bits(0x06), btn::DPAD_DOWN | btn::DPAD_RIGHT);
+        assert_eq!(dpad_bits(0x05), btn::DPAD_DOWN | btn::DPAD_LEFT);
+        assert_eq!(dpad_bits(0x0A), btn::DPAD_UP   | btn::DPAD_RIGHT);
+        assert_eq!(dpad_bits(0x09), btn::DPAD_UP   | btn::DPAD_LEFT);
     }
 
-    #[test]
-    fn hat_west() {
-        assert_eq!(hat_bits(6), btn::DPAD_LEFT);
-    }
+    // ── trigger nibble tests ─────────────────────────────────────────────────
 
     #[test]
-    fn hat_northwest() {
-        assert_eq!(hat_bits(7), btn::DPAD_UP | btn::DPAD_LEFT);
-    }
-
-    #[test]
-    fn hat_neutral_8() {
-        assert_eq!(hat_bits(8), 0);
-    }
-
-    #[test]
-    fn hat_neutral_0x0f() {
-        assert_eq!(hat_bits(0x0F), 0);
-    }
-
-    #[test]
-    fn hat_high_nibble_masked() {
-        // hat_bits masks with 0x0F, so 0xF2 should give East (2)
-        assert_eq!(hat_bits(0xF2), btn::DPAD_RIGHT);
+    fn triggers_split_nibbles() {
+        assert_eq!(trigger_l(0xF0), 255);
+        assert_eq!(trigger_r(0xF0), 0);
+        assert_eq!(trigger_l(0x0F), 0);
+        assert_eq!(trigger_r(0x0F), 255);
+        assert_eq!(trigger_l(0x00), 0);
+        assert_eq!(trigger_r(0x00), 0);
     }
 
     // ── map_gc_to_gamepad() tests ────────────────────────────────────────────
@@ -268,7 +273,7 @@ mod tests {
         GcRawReport {
             report_id: 0x00,
             buttons: 0x00,
-            dpad: 0x08, // neutral
+            dpad: 0x00, // neutral
             left_x: 0x80,
             left_y: 0x80,
             cstick_x: 0x80,
@@ -375,7 +380,7 @@ mod tests {
     #[test]
     fn mapping_dpad_north() {
         let mut r = idle_report();
-        r.dpad = 0; // N
+        r.dpad = gc_dpad::UP;
         let gs = map_gc_to_gamepad(&r);
         assert_ne!(gs.buttons & btn::DPAD_UP, 0);
         assert_eq!(gs.buttons & btn::DPAD_DOWN, 0);
@@ -384,7 +389,7 @@ mod tests {
     #[test]
     fn mapping_dpad_south() {
         let mut r = idle_report();
-        r.dpad = 4; // S
+        r.dpad = gc_dpad::DOWN;
         let gs = map_gc_to_gamepad(&r);
         assert_ne!(gs.buttons & btn::DPAD_DOWN, 0);
         assert_eq!(gs.buttons & btn::DPAD_UP, 0);
@@ -431,18 +436,19 @@ mod tests {
     #[test]
     fn mapping_trigger() {
         let mut r = idle_report();
-        r.l_trigger = 200;
+        r.l_trigger = 0xB0; // L partly pressed, R released
         let gs = map_gc_to_gamepad(&r);
-        assert_eq!(gs.lt, 200);
-        assert_eq!(gs.rt, 0); // always 0 — adapter limitation
+        assert_eq!(gs.lt, 11 * 17);
+        assert_eq!(gs.rt, 0);
     }
 
     #[test]
     fn mapping_trigger_full() {
         let mut r = idle_report();
-        r.l_trigger = 255;
+        r.l_trigger = 0xFF; // both fully pressed
         let gs = map_gc_to_gamepad(&r);
         assert_eq!(gs.lt, 255);
+        assert_eq!(gs.rt, 255);
     }
 
     // ── btn:: constants sanity checks ────────────────────────────────────────

@@ -16,8 +16,9 @@ use std::sync::{
     Arc, Mutex,
 };
 
-use crate::gc_mapping::gc_btn;
+use crate::gc_mapping::{gc_btn, gc_dpad, trigger_l, trigger_r};
 use crate::hid_reader::GcRawReport;
+use crate::rumble::RumbleShared;
 
 // ── Source image dimensions (pixels) ─────────────────────────────────────────
 const IMG_W: f32 = 640.0;
@@ -41,6 +42,8 @@ const TRIG_R_BR: (f32, f32) = (638.0, 44.0);
 // Analog bar behind trigger text
 const BAR_L_TL: (f32, f32) = ( 40.0,  4.0);
 const BAR_L_BR: (f32, f32) = (210.0, 12.0);
+const BAR_R_TL: (f32, f32) = (486.0,  4.0);
+const BAR_R_BR: (f32, f32) = (656.0, 12.0);
 
 // Default stick centers and ranges (image pixel space).
 // These are the values used if no gc_overlay.cfg file exists.
@@ -143,17 +146,69 @@ pub struct GcVisualizerApp {
     texture:         Option<egui::TextureHandle>,
     pub config:      OverlayConfig,
     show_settings:   bool,
+    rumble:          Arc<RumbleShared>,
+    /// Strength used by the "Hold to rumble" test button (0–255).
+    test_strength:   u8,
 }
 
 impl GcVisualizerApp {
-    pub fn new(state: Arc<Mutex<GcRawReport>>, connected: Arc<AtomicBool>) -> Self {
+    pub fn new(
+        state: Arc<Mutex<GcRawReport>>,
+        connected: Arc<AtomicBool>,
+        rumble: Arc<RumbleShared>,
+    ) -> Self {
         Self {
             state,
             connected,
             texture:       None,
             config:        load_config(),
             show_settings: false,
+            rumble,
+            test_strength: 255,
         }
+    }
+
+    /// Bottom bar: live rumble status + a hold-to-test control.
+    fn rumble_panel(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("rumble_panel")
+            .frame(egui::Frame::none()
+                .fill(Color32::from_rgb(28, 25, 42))
+                .inner_margin(egui::Margin::symmetric(10.0, 6.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let game     = self.rumble.game.load(Ordering::Relaxed);
+                    let motor_on = self.rumble.motor_on.load(Ordering::Relaxed);
+
+                    ui.label(egui::RichText::new("Rumble").strong());
+                    let (dot, txt) = if motor_on {
+                        (Color32::from_rgb(255, 120, 90), "motor ON ")
+                    } else {
+                        (Color32::from_rgb(90, 85, 100), "motor off")
+                    };
+                    ui.label(egui::RichText::new("●").color(dot));
+                    ui.monospace(txt);
+                    ui.separator();
+
+                    ui.label("Game");
+                    ui.add(egui::ProgressBar::new(game as f32 / 255.0)
+                        .desired_width(110.0)
+                        .text(format!("{:>3}%", game as u32 * 100 / 255)));
+                    ui.separator();
+
+                    ui.label("Test strength");
+                    let mut pct = self.test_strength as u32 * 100 / 255;
+                    if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).changed() {
+                        self.test_strength = (pct * 255 / 100) as u8;
+                    }
+                    let hold = ui.add(egui::Button::new("Hold to rumble")
+                        .sense(egui::Sense::click_and_drag()));
+                    let pressed = hold.is_pointer_button_down_on();
+                    self.rumble.test.store(
+                        if pressed { self.test_strength } else { 0 },
+                        Ordering::Relaxed,
+                    );
+                });
+            });
     }
 }
 
@@ -226,6 +281,8 @@ impl eframe::App for GcVisualizerApp {
                 });
         }
 
+        self.rumble_panel(ctx);
+
         let connected = self.connected.load(Ordering::Relaxed);
         let report    = *self.state.lock().unwrap();
 
@@ -252,6 +309,7 @@ impl eframe::App for GcVisualizerApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.rumble.test.store(0, Ordering::Relaxed);
         save_config(&self.config);
     }
 }
@@ -361,8 +419,9 @@ fn paint(
             Color32::from_rgba_unmultiplied(200, 180, 255, 160),
         );
     }
-    if r.l_trigger > 0 {
-        let fill = r.l_trigger as f32 / 255.0;
+    let lt = trigger_l(r.l_trigger);
+    if lt > 0 {
+        let fill = lt as f32 / 255.0;
         let bar_tl = pt(BAR_L_TL.0, BAR_L_TL.1);
         let bar_br = pt(BAR_L_TL.0 + (BAR_L_BR.0 - BAR_L_TL.0) * fill,
                         BAR_L_BR.1);
@@ -382,22 +441,34 @@ fn paint(
             Color32::from_rgba_unmultiplied(200, 180, 255, 160),
         );
     }
+    let rt = trigger_r(r.l_trigger);
+    if rt > 0 {
+        let fill = rt as f32 / 255.0;
+        let bar_tl = pt(BAR_R_TL.0, BAR_R_TL.1);
+        let bar_br = pt(BAR_R_TL.0 + (BAR_R_BR.0 - BAR_R_TL.0) * fill,
+                        BAR_R_BR.1);
+        painter.rect_filled(
+            Rect::from_min_max(bar_tl, bar_br),
+            Rounding::same(2.0 * sc),
+            Color32::from_rgba_unmultiplied(180, 150, 255, 200),
+        );
+    }
 
-    // ── D-pad ────────────────────────────────────────────────────────────────
-    let hat = r.dpad & 0x0F;
-    if matches!(hat, 0 | 1 | 7) {
+    // ── D-pad (bitmask in report byte 2) ─────────────────────────────────────
+    let dp = r.dpad;
+    if dp & gc_dpad::UP != 0 {
         painter.circle_filled(pt(DPAD_U.0, DPAD_U.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 3 | 4 | 5) {
+    if dp & gc_dpad::DOWN != 0 {
         painter.circle_filled(pt(DPAD_D.0, DPAD_D.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 5 | 6 | 7) {
+    if dp & gc_dpad::LEFT != 0 {
         painter.circle_filled(pt(DPAD_L.0, DPAD_L.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }
-    if matches!(hat, 1 | 2 | 3) {
+    if dp & gc_dpad::RIGHT != 0 {
         painter.circle_filled(pt(DPAD_R.0, DPAD_R.1), 14.0 * sc,
                               Color32::from_rgba_unmultiplied(220, 220, 220, 190));
     }

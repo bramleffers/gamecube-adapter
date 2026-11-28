@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Rust: button mapping corrected against a real adapter — Z and L click were swapped,
+  the D-pad is a bitmask (not a hat switch; idle `0x00` was read as Up, so D-pad Up was
+  always held), and byte 7 holds both analog triggers (L = high nibble, R = low nibble)
+- GUI visualizer shows the D-pad and both trigger bars with the corrected layout
+
+### Added
+- Rumble on Windows: game rumble requests (ViGEm notification) drive the adapter motor
+  (output report bit 0 of byte 3); strength is emulated by switching the motor on for a
+  share of the input reports, and the motor is switched off on exit/disconnect
+- GUI rumble bar: motor state, game strength, and a hold-to-rumble test with strength slider
+- `docs/PROTOCOL.md`: input/output report reference and porting notes for Linux/macOS rumble
+
 ## [1.0.0] - 2026-03-15
 
 ### Added

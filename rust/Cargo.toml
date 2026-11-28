@@ -38,7 +38,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # ViGEm Bus client — creates a virtual Xbox 360 controller on Windows.
 # Requires the ViGEm Bus Driver to be installed:
 #   https://github.com/nefarius/ViGEmBus/releases
-vigem-client = "0.1"
+# `unstable_xtarget_notification` delivers the game's rumble requests (XInputSetState)
+# back to us so we can forward them to the adapter's motor.
+vigem-client = { version = "0.1", features = ["unstable_xtarget_notification"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # evdev + uinput — creates a virtual Linux input device.
