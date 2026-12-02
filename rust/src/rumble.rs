@@ -235,6 +235,88 @@ pub fn set_motor(device: &HidDevice, on: bool) -> Result<(), HidError> {
     device.write(&rumble_report(on)).map(|_| ())
 }
 
+// ── Force-feedback effects (Linux uinput) ────────────────────────────────────
+
+/// One uploaded `FF_RUMBLE` effect.
+#[derive(Clone, Copy, Debug)]
+struct FfEffect {
+    /// `max(strong, weak) >> 8`, 0–255.
+    level: u8,
+    /// Play time per repetition; `ZERO` = until stopped.
+    length: Duration,
+    /// Wait before each repetition starts.
+    delay: Duration,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FfPlay {
+    started: Instant,
+    count: u32,
+}
+
+/// Bookkeeping for force-feedback rumble effects on a uinput device: what the
+/// game uploaded (`UI_FF_UPLOAD` / `UI_FF_ERASE`) and which effects it is
+/// playing (`EV_FF` events). `level(now)` gives the strength to send to the
+/// motor right now. No OS types, so it is tested on every platform.
+#[derive(Default, Debug)]
+pub struct FfEffects {
+    effects: std::collections::HashMap<i16, FfEffect>,
+    playing: std::collections::HashMap<i16, FfPlay>,
+}
+
+impl FfEffects {
+    /// Store (or replace) an effect. Replacing keeps it playing, as the kernel does.
+    pub fn upload(&mut self, id: i16, strong: u16, weak: u16, length_ms: u16, delay_ms: u16) {
+        let level = (strong.max(weak) >> 8) as u8;
+        self.effects.insert(id, FfEffect {
+            level,
+            length: Duration::from_millis(length_ms as u64),
+            delay:  Duration::from_millis(delay_ms as u64),
+        });
+    }
+
+    pub fn erase(&mut self, id: i16) {
+        self.effects.remove(&id);
+        self.playing.remove(&id);
+    }
+
+    /// `EV_FF` event for effect `id`: value > 0 = play that many times, 0 = stop.
+    pub fn play(&mut self, id: i16, count: i32, now: Instant) {
+        if count > 0 && self.effects.contains_key(&id) {
+            self.playing.insert(id, FfPlay { started: now, count: count as u32 });
+        } else {
+            self.playing.remove(&id);
+        }
+    }
+
+    /// Strongest effect that is vibrating at `now` (0 = off).
+    pub fn level(&self, now: Instant) -> u8 {
+        self.playing
+            .iter()
+            .filter_map(|(id, p)| {
+                let e = self.effects.get(id)?;
+                let t = now.saturating_duration_since(p.started);
+                let on = if e.length.is_zero() {
+                    t >= e.delay
+                } else {
+                    let cycle = e.delay + e.length;
+                    let rep = t.as_nanos() / cycle.as_nanos();
+                    let into = t - cycle * rep as u32;
+                    rep < p.count as u128 && into >= e.delay
+                };
+                on.then_some(e.level)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Stop everything (device closed by the game, driver exit).
+    pub fn clear(&mut self) {
+        self.effects.clear();
+        self.playing.clear();
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────────
 #[cfg(test)]
 mod tests {
@@ -380,5 +462,71 @@ mod tests {
     fn ticker_wait_is_bounded() {
         let t = Ticker::new();
         assert!((0..=8).contains(&t.wait_ms()));
+    }
+
+    // ── FfEffects ──
+
+    fn ms(n: u64) -> Duration { Duration::from_millis(n) }
+
+    #[test]
+    fn ff_uses_stronger_motor() {
+        let mut f = FfEffects::default();
+        let t = Instant::now();
+        f.upload(0, 0x8000, 0xFFFF, 0, 0);
+        f.play(0, 1, t);
+        assert_eq!(f.level(t), 255);
+        f.upload(0, 0x4000, 0x1000, 0, 0); // update while playing
+        assert_eq!(f.level(t), 0x40);
+    }
+
+    #[test]
+    fn ff_not_playing_until_ev_ff() {
+        let mut f = FfEffects::default();
+        let t = Instant::now();
+        f.upload(1, 0xFFFF, 0, 0, 0);
+        assert_eq!(f.level(t), 0);
+        f.play(2, 1, t); // unknown id is ignored
+        assert_eq!(f.level(t), 0);
+    }
+
+    #[test]
+    fn ff_length_and_stop() {
+        let mut f = FfEffects::default();
+        let t = Instant::now();
+        f.upload(0, 0xFFFF, 0, 200, 0);
+        f.play(0, 1, t);
+        assert_eq!(f.level(t + ms(199)), 255);
+        assert_eq!(f.level(t + ms(200)), 0);
+        f.play(0, 1, t);
+        f.play(0, 0, t + ms(10)); // stop
+        assert_eq!(f.level(t + ms(50)), 0);
+    }
+
+    #[test]
+    fn ff_delay_and_repeat() {
+        let mut f = FfEffects::default();
+        let t = Instant::now();
+        f.upload(0, 0xFFFF, 0, 100, 50); // cycle = 50 off + 100 on
+        f.play(0, 2, t);
+        assert_eq!(f.level(t + ms(20)), 0);
+        assert_eq!(f.level(t + ms(60)), 255);
+        assert_eq!(f.level(t + ms(170)), 0);   // second delay
+        assert_eq!(f.level(t + ms(210)), 255); // second play
+        assert_eq!(f.level(t + ms(310)), 0);   // both repetitions done
+    }
+
+    #[test]
+    fn ff_strongest_of_several_and_erase() {
+        let mut f = FfEffects::default();
+        let t = Instant::now();
+        f.upload(0, 0x3000, 0, 0, 0);
+        f.upload(1, 0, 0xA000, 0, 0);
+        f.play(0, 1, t);
+        f.play(1, 1, t);
+        assert_eq!(f.level(t), 0xA0);
+        f.erase(1);
+        assert_eq!(f.level(t), 0x30);
+        f.clear();
+        assert_eq!(f.level(t), 0);
     }
 }

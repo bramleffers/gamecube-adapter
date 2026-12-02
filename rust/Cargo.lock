@@ -1737,6 +1737,7 @@ dependencies = [
  "eframe",
  "evdev",
  "hidapi",
+ "libc",
  "vigem-client",
 ]
 

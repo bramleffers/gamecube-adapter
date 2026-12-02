@@ -46,3 +46,5 @@ vigem-client = { version = "0.1", features = ["unstable_xtarget_notification"] }
 # evdev + uinput — creates a virtual Linux input device.
 # Requires /dev/uinput write access (see output/linux.rs for setup instructions).
 evdev = "0.12"
+# poll()/fcntl() on the uinput fd for the force-feedback reader thread
+libc = "0.2"
