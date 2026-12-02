@@ -2,9 +2,9 @@
 // Unit tests for GameCube → XInput mapping logic.
 //
 // These tests exercise the pure-math functions from gc_mapping.hpp without
-// needing a real HID device, ViGEm Bus, or even Windows.  On non-Windows
-// platforms the ViGEm/XUSB types are stubbed out below so the tests compile
-// and run anywhere (CI on Linux/macOS, local dev on any OS).
+// needing a real HID device, ViGEm Bus, or even Windows. The ViGEm/XUSB types
+// are stubbed out below on every OS (GC_PORTABLE_TYPES), so the tests compile
+// and run anywhere, also on Windows without the ViGEm SDK.
 //
 // Build & run:
 //   Windows (MSVC):  cmake --build build --target gc_mapping_tests && ctest
@@ -17,9 +17,9 @@
 #include <cstring>
 
 // ── Portable stubs for Windows / ViGEm types ────────────────────────────────
-// On Windows these come from <Windows.h> and <ViGEm/Client.h>.
+// The driver gets these from <Windows.h> and <ViGEm/Client.h>.
 // For test purposes we only need the struct layout and button constants.
-#ifndef _WIN32
+#define GC_PORTABLE_TYPES
 
 using USHORT = uint16_t;
 
@@ -50,9 +50,7 @@ constexpr USHORT XUSB_GAMEPAD_B             = 0x2000;
 constexpr USHORT XUSB_GAMEPAD_X             = 0x4000;
 constexpr USHORT XUSB_GAMEPAD_Y             = 0x8000;
 
-#endif // !_WIN32
-
-// The real mapping (on Windows it pulls in <Windows.h> and ViGEm itself).
+// The real mapping, without its <Windows.h> / ViGEm includes (GC_PORTABLE_TYPES).
 // Earlier versions duplicated the mapping here, so these tests checked a copy
 // instead of the code the driver runs.
 #include "gc_mapping.hpp"
