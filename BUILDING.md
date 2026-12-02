@@ -134,13 +134,16 @@ gamecube-adapter/
 └── rust/                      Rust implementation (Windows, Linux, macOS)
     ├── Cargo.toml
     ├── assets/
-    │   ├── gc_controller.png  NintendoSpy GCN Indigo skin (CC-licensed)
-    │   └── skin.xml           reference overlay coordinates
+    │   ├── gc_controller.png  NintendoSpy GCN Indigo skin (CC-licensed), macOS app icon
+    │   └── skin.xml           NintendoSpy reference coordinates
     └── src/
         ├── main.rs            entry point, CLI flags, threading
         ├── hid_reader.rs      hidapi wrapper (cross-platform)
         ├── gc_mapping.rs      report parser + GamepadState mapping
+        ├── rumble.rs          rumble strength → motor on/off, output report
         ├── gui.rs             eframe/egui live controller visualizer
+        ├── gc_drawing.rs      vector GameCube controller (ported from Lichii, GPL)
+        ├── gc_shapes.rs       controller outline coordinates (generated)
         └── output/
             ├── mod.rs         GamepadOutput trait + platform factory
             ├── windows.rs     ViGEm virtual Xbox 360 controller
@@ -171,12 +174,18 @@ GC Adapter HID device  (8-byte input report @ VID_0B43 / PID_0005)
   Virtual Controller  ←── any game sees this as a standard gamepad
 ```
 
+## Report format and rumble
+
+The full input/output report layout (buttons, D-pad bitmask, both analog triggers in
+byte 7, rumble on bit 0 of output byte 3) is documented in
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
+
 ## Known limitations
 
-- **One analog trigger channel**: the adapter exposes only `l_trigger` (byte 7).
-  The R trigger is mapped from the digital `R_dig` bit only.
-  If byte 7 encodes both triggers as 4-bit nibbles on your unit, update
-  `MapGcToXInput` / `map_gc_to_xinput` accordingly after running `diagnose_buttons.ps1`.
-
-- **No rumble**: the output report (5 bytes) is not yet decoded.
-  Add rumble by writing to the device via `HidReader::WriteReport` / `HidDevice::write`.
+- **Analog triggers are 4-bit**: byte 7 carries L (high nibble) and R (low nibble),
+  so each trigger has 16 steps.
+- **Rumble is on/off**: the motor has no strength setting. The Rust driver emulates
+  strength by switching it on for a share of the input reports; rumble is implemented on Windows only so far (see
+  [docs/PROTOCOL.md](docs/PROTOCOL.md#porting-rumble) for Linux/macOS).
+- **The C++ build** still uses the old mapping (hat-switch D-pad, swapped Z/L, single
+  trigger) and has no rumble.

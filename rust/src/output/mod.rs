@@ -16,6 +16,10 @@ use crate::gc_mapping::GamepadState;
 pub trait GamepadOutput: Send {
     /// Push a new input snapshot to the OS virtual controller.
     fn update(&mut self, state: &GamepadState) -> Result<(), String>;
+
+    /// Latest rumble strength a game asked for (0 = off, 255 = max).
+    /// Backends without force-feedback support always return 0.
+    fn rumble_level(&self) -> u8 { 0 }
 }
 
 // ── Platform sub-modules ──────────────────────────────────────────────────────

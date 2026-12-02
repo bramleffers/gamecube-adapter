@@ -51,6 +51,11 @@ enable_testing()
 
 add_executable(gc_mapping_tests test/test_gc_mapping.cpp)
 target_compile_features(gc_mapping_tests PRIVATE cxx_std_17)
+# The tests include the real gc_mapping.hpp (on Windows that pulls in ViGEm).
+target_include_directories(gc_mapping_tests PRIVATE
+    src
+    ${vigemclient_SOURCE_DIR}/include
+)
 if(MSVC)
     target_compile_options(gc_mapping_tests PRIVATE /W4)
 else()

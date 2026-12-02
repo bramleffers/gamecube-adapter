@@ -17,14 +17,18 @@ mod hid_reader;
 mod gc_mapping;
 mod output;
 mod gui;
+mod gc_drawing;
+mod gc_shapes;
+mod rumble;
 
 use std::{
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use hid_reader::{HidReader, GcRawReport, GC_VID, GC_PID};
-use gc_mapping::{map_gc_to_gamepad, print_report};
+use hid_reader::{HidReader, GcRawReport, Poll, GC_VID, GC_PID};
+use rumble::{PadTest, RumbleShared, RumbleSync, Ticker};
+use gc_mapping::{gc_btn, map_gc_to_gamepad, print_report};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -106,11 +110,16 @@ fn main() {
             }
         };
         println!("[OK] Adapter connected.");
+        let mut rumble = RumbleSync::default();
+        let mut ticker = Ticker::new();
 
         loop {
-            if !running.load(Ordering::SeqCst) { return; }
-            match HidReader::read_report(&device) {
-                Some(report) => {
+            if !running.load(Ordering::SeqCst) {
+                rumble.stop(&device); // never leave the motor running
+                return;
+            }
+            match HidReader::poll_report(&device, ticker.wait_ms()) {
+                Poll::Report(report) => {
                     if test_mode {
                         print_report(&report);
                     } else if let Some(ref mut out) = gamepad_out {
@@ -120,9 +129,16 @@ fn main() {
                         }
                     }
                 }
-                None => {
+                Poll::Idle => {}
+                Poll::Disconnected => {
                     println!("[!!] Adapter disconnected.");
                     break;
+                }
+            }
+            // Rumble on a steady clock: the adapter goes quiet when input is idle.
+            if ticker.due() {
+                if let Some(ref out) = gamepad_out {
+                    rumble.apply(&device, out.rumble_level());
                 }
             }
         }
@@ -136,12 +152,15 @@ fn run_gui() {
     let state     = Arc::new(Mutex::new(GcRawReport::default()));
     let connected = Arc::new(AtomicBool::new(false));
     let running   = Arc::new(AtomicBool::new(true));
+    // Rumble: game level (thread B) + GUI test level (window) → motor (thread A).
+    let rumble_shared = Arc::new(RumbleShared::default());
 
-    // Thread A: HID reader → shared state
-    {
+    // Thread A: HID reader → shared state; also drives the rumble motor
+    let hid_thread = {
         let state     = Arc::clone(&state);
         let connected = Arc::clone(&connected);
         let running   = Arc::clone(&running);
+        let rumble_shared = Arc::clone(&rumble_shared);
         thread::spawn(move || {
             let reader = match HidReader::new() {
                 Ok(r) => r,
@@ -159,25 +178,53 @@ fn run_gui() {
                 };
                 connected.store(true, Ordering::SeqCst);
                 eprintln!("[OK] Adapter connected.");
+                let mut rumble = RumbleSync::default();
+                let mut pad_test = PadTest::default();
+                let mut ticker = Ticker::new();
+                let mut report = GcRawReport::default();
                 loop {
-                    if !running.load(Ordering::SeqCst) { return; }
-                    match HidReader::read_report(&device) {
-                        Some(report) => *state.lock().unwrap() = report,
-                        None => {
+                    if !running.load(Ordering::SeqCst) {
+                        rumble.stop(&device); // never leave the motor running
+                        rumble_shared.motor_on.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                    match HidReader::poll_report(&device, ticker.wait_ms()) {
+                        Poll::Report(r) => {
+                            report = r;
+                            *state.lock().unwrap() = r;
+                        }
+                        Poll::Idle => {} // no change since the last report
+                        Poll::Disconnected => {
                             eprintln!("[!!] Adapter disconnected.");
+                            rumble_shared.pad.store(0, Ordering::Relaxed);
                             connected.store(false, Ordering::SeqCst);
                             break;
                         }
                     }
+                    // Steady 125 Hz, whether or not the adapter sent anything.
+                    if ticker.due() {
+                        let held = |bit: u8| (report.buttons >> bit) & 1 == 1;
+                        // A trigger counts as held when clicked or pressed most of the way.
+                        pad_test.update(
+                            &rumble_shared,
+                            held(gc_btn::A),
+                            held(gc_btn::L_DIG) || report.l_trigger >> 4 >= 12,
+                            held(gc_btn::R_DIG) || report.l_trigger & 0x0F >= 12,
+                            Instant::now(),
+                        );
+                        let on = rumble.apply(&device, rumble_shared.level());
+                        rumble_shared.record(on);
+                    }
                 }
             }
-        });
-    }
+        })
+    };
 
     // Thread B: virtual gamepad output (non-fatal if unavailable)
     {
         let state   = Arc::clone(&state);
         let running = Arc::clone(&running);
+        let rumble_shared = Arc::clone(&rumble_shared);
         thread::spawn(move || {
             let mut out = match output::create() {
                 Ok(o) => { eprintln!("[OK] Virtual gamepad connected."); o }
@@ -190,6 +237,7 @@ fn run_gui() {
                 let report = *state.lock().unwrap();
                 let gs = map_gc_to_gamepad(&report);
                 let _ = out.update(&gs);
+                rumble_shared.game.store(out.rumble_level(), Ordering::Relaxed);
                 thread::sleep(Duration::from_millis(8)); // ~125 Hz
             }
         });
@@ -210,9 +258,12 @@ fn run_gui() {
         Box::new({
             let state     = Arc::clone(&state);
             let connected = Arc::clone(&connected);
-            move |_cc| Ok(Box::new(gui::GcVisualizerApp::new(state, connected)) as Box<dyn eframe::App>)
+            let rumble_shared = Arc::clone(&rumble_shared);
+            move |_cc| Ok(Box::new(gui::GcVisualizerApp::new(state, connected, rumble_shared)) as Box<dyn eframe::App>)
         }),
     ).expect("eframe window error");
 
+    // Let the HID thread switch the motor off before the process exits.
     running.store(false, Ordering::SeqCst);
+    let _ = hid_thread.join();
 }
