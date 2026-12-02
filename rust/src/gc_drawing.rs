@@ -249,9 +249,83 @@ fn arrow_button(painter: &egui::Painter, xf: &Xf, c: Vec2, dir: Dir, on: bool, s
 }
 
 /// Filled glyph from a coordinate table. `dy` is the original's per-symbol y nudge.
-fn symbol(painter: &egui::Painter, xf: &Xf, c: Vec2, pts: &[(f32, f32)], size: f32, dy: f32) {
-    let p: Vec<Pos2> = pts.iter().map(|&(x, y)| xf.at(c, x * size, (y + dy) * size)).collect();
-    polygon(painter, p, FONT, Stroke::NONE);
+///
+/// The glyph outlines cut their holes with bridge edges (the triangle in "A", the loops
+/// in "B" and "R"), which only come out right with an even-odd fill. That is done on the
+/// CPU into a small anti-aliased texture, cached per glyph and pixel size.
+fn symbol(painter: &egui::Painter, xf: &Xf, c: Vec2, pts: &'static [(f32, f32)], size: f32, dy: f32) {
+    let ppp = painter.ctx().pixels_per_point();
+    // Glyph units → physical pixels, rounded so window resizes don't rebuild every frame.
+    let px_per_unit = ((xf.scale * size * ppp) * 4.0).round() / 4.0;
+    if px_per_unit <= 0.0 {
+        return;
+    }
+    let (min, max) = pts.iter().fold(
+        (Pos2::new(f32::MAX, f32::MAX), Pos2::new(f32::MIN, f32::MIN)),
+        |(lo, hi), &(x, y)| (lo.min(Pos2::new(x, y)), hi.max(Pos2::new(x, y))),
+    );
+    let pad = 1.0 / px_per_unit; // one pixel of room for anti-aliasing
+    let (min, max) = (min - Vec2::splat(pad), max + Vec2::splat(pad));
+    let w = ((max.x - min.x) * px_per_unit).ceil().max(1.0) as usize;
+    let h = ((max.y - min.y) * px_per_unit).ceil().max(1.0) as usize;
+
+    let key = egui::Id::new(("gc_glyph", pts.as_ptr() as usize, (px_per_unit * 4.0) as u32));
+    let ctx = painter.ctx().clone();
+    let tex = ctx.memory_mut(|m| m.data.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
+        let alpha = rasterize_even_odd(pts, min, px_per_unit, w, h);
+        let img = egui::ColorImage {
+            size: [w, h],
+            pixels: alpha.into_iter().map(|a| Color32::from_white_alpha(a)).collect(),
+        };
+        let t = ctx.load_texture(format!("gc_glyph_{key:?}"), img, egui::TextureOptions::LINEAR);
+        ctx.memory_mut(|m| m.data.insert_temp(key, t.clone()));
+        t
+    });
+
+    // Place the texture where the glyph's model-space box lands on screen.
+    let to_screen = |p: Pos2| xf.at(c, p.x * size, (p.y + dy) * size);
+    let span = Vec2::new(w as f32, h as f32) / px_per_unit;
+    let rect = Rect::from_min_max(to_screen(min), to_screen(min + span));
+    painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), FONT);
+}
+
+/// Even-odd fill of a polygon into a `w`×`h` alpha mask, 4×4 supersampled.
+fn rasterize_even_odd(pts: &[(f32, f32)], origin: Pos2, px_per_unit: f32, w: usize, h: usize) -> Vec<u8> {
+    const SS: usize = 4;
+    let n = pts.len();
+    let mut out = vec![0u8; w * h];
+    let mut xs: Vec<f32> = Vec::with_capacity(n);
+    for py in 0..h {
+        let mut cover = vec![0u16; w];
+        for sy in 0..SS {
+            let y = origin.y + (py as f32 + (sy as f32 + 0.5) / SS as f32) / px_per_unit;
+            xs.clear();
+            for i in 0..n {
+                let (x0, y0) = pts[i];
+                let (x1, y1) = pts[(i + 1) % n];
+                if (y0 <= y) != (y1 <= y) {
+                    xs.push(x0 + (y - y0) / (y1 - y0) * (x1 - x0));
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            for pair in xs.chunks_exact(2) {
+                let a = (pair[0] - origin.x) * px_per_unit;
+                let b = (pair[1] - origin.x) * px_per_unit;
+                for px in 0..w {
+                    for sx in 0..SS {
+                        let x = px as f32 + (sx as f32 + 0.5) / SS as f32;
+                        if x >= a && x < b {
+                            cover[px] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for px in 0..w {
+            out[py * w + px] = (cover[px] as u32 * 255 / (SS * SS) as u32) as u8;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -263,6 +337,23 @@ mod tests {
         let b = model_bounds();
         assert!(b.width() > 300.0 && b.width() < 500.0, "{:?}", b);
         assert!(b.height() > 150.0 && b.height() < 350.0, "{:?}", b);
+    }
+
+    #[test]
+    fn glyph_a_keeps_its_hole() {
+        // 10 px per unit; "A" spans x -5.085..5.085, y -5.2..5.0.
+        let origin = Pos2::new(-6.0, -6.0);
+        let (w, h) = (120, 120);
+        let mask = rasterize_even_odd(&SYMBOL_A, origin, 10.0, w, h);
+        let at = |x: f32, y: f32| {
+            let px = ((x - origin.x) * 10.0) as usize;
+            let py = ((y - origin.y) * 10.0) as usize;
+            mask[py * w + px]
+        };
+        assert_eq!(at(0.0, 0.0), 0, "triangle hole must stay empty");
+        assert_eq!(at(0.0, -4.5), 255, "apex is solid");
+        assert_eq!(at(-3.9, 4.6), 255, "left leg is solid");
+        assert_eq!(at(0.0, 4.0), 0, "gap between the legs is empty");
     }
 
     #[test]

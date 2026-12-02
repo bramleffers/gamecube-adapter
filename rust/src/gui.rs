@@ -144,13 +144,19 @@ impl eframe::App for GcVisualizerApp {
                                  format!("R {r:>3}%"), font, col);
                 } else {
                     painter.rect_filled(avail, 0.0, Color32::from_black_alpha(150));
-                    painter.text(
-                        avail.center(),
-                        Align2::CENTER_CENTER,
-                        "Waiting for adapter…",
-                        FontId::proportional(22.0),
-                        Color32::from_rgb(200, 190, 220),
+                    let galley = painter.layout_no_wrap(
+                        "Waiting for adapter...".to_owned(),
+                        FontId::proportional(20.0),
+                        Color32::from_rgb(220, 214, 236),
                     );
+                    let pill = egui::Rect::from_center_size(
+                        avail.center(),
+                        galley.size() + Vec2::new(36.0, 18.0),
+                    );
+                    painter.rect(pill, pill.height() / 2.0, Color32::from_rgb(28, 25, 42),
+                                 egui::Stroke::new(1.0_f32, Color32::from_rgb(90, 85, 110)));
+                    painter.galley(pill.center() - galley.size() / 2.0, galley,
+                                   Color32::WHITE);
                 }
             });
 
