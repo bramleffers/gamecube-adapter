@@ -17,6 +17,20 @@ Report ID handling differs per platform: hidapi on Windows may return 8 bytes (w
 the report ID) or 7 bytes (without); macOS always strips it. See
 `HidReader::read_report` in `rust/src/hid_reader.rs`.
 
+## Report rate
+
+Measured on Windows (2026-12-02): with the controller untouched the adapter sent
+**21 input reports in 3 s (~7/s)**, all identical. While sticks or buttons move it
+sends ~125/s. So "no report" does not mean "no change" and does not mean "gone":
+
+- Read with a short timeout (`HidReader::poll_report(device, ms)` → `Report` /
+  `Idle` / `Disconnected`) and keep the last report as the current state.
+- Anything timed (rumble steps, button hold timers) must run on a clock, never count
+  reports. Counting reports made a 300 ms hold take ~5 s when idle.
+
+Check that Linux (hidraw) and macOS (IOHIDManager) deliver the same idle rate; the
+code works either way, but it is worth one measurement per platform.
+
 ## Input report (adapter → host)
 
 Idle: `00 00 00 80 80 80 80 00`
@@ -100,7 +114,9 @@ either on or off.
 Games ask for a strength between 0 and 255 (two motors on Xbox; use the larger).
 The driver turns that into a fast on/off pattern:
 
-1. Decide on/off **once per input report** (~every 8 ms, the adapter's own rate).
+1. Decide on/off **once every 8 ms on a fixed clock** (`Ticker`), not once per input
+   report: the adapter sends ~125 reports/s only while input changes and about 7/s
+   when the controller is idle (see [Report rate](#report-rate)).
 2. Spread the on-steps evenly with an accumulator: add `level` each step; when the
    total reaches 255, the motor is on for that step and 255 is subtracted.
    50 % gives on/off/on/off, 25 % gives one on-step in four.
@@ -150,6 +166,45 @@ game's rumble request**.
 Writing the output report to the adapter already works on all platforms through
 hidapi (`HidDevice::write` with the 5-byte report). On Linux the user needs write
 access to the adapter's hidraw node (same udev rule as for reading).
+
+### What is already shared (no platform work)
+
+All of this lives in cross-platform code and runs on Linux and macOS as soon as the
+driver builds there:
+
+| Piece | Where | Notes |
+|-------|-------|-------|
+| Strength → on/off pattern | `rumble.rs` `Modulator`, `RumbleSync` | per 8 ms tick |
+| Steady 8 ms clock | `rumble.rs` `Ticker` + `HidReader::poll_report` | used by both the normal loop and the GUI's HID thread in `main.rs` |
+| Controller test (GUI): hold A = rumble, hold L / R ≥ 300 ms = weaker / stronger (0→100 % in 2 s) | `rumble.rs` `PadTest`, called from the GUI HID thread | time based; L/R count as held when clicked or pressed ≥ 12/15 |
+| GUI rumble bar: motor state, "Intensity now", game %, test strength, Hold to rumble, Controller test checkbox | `gui.rs` | motor state counts on-steps between frames (`RumbleShared::on_steps`) |
+| Vector controller drawing, idle repaint at 20 fps / 60 fps while busy | `gui.rs`, `gc_drawing.rs` | GUI idle CPU went from ~55 % to ~2 % of a core on Windows |
+
+### Plan per platform
+
+**Linux**
+
+1. Build on Linux and run the unit tests (`cargo test`).
+2. Measure the idle report rate (see [Report rate](#report-rate)).
+3. GUI: check the controller test (hold A, hold L / R) and the rumble bar. This needs
+   only hidraw write access, no game.
+4. Game rumble: add `EV_FF` + `FF_RUMBLE` to the uinput device in
+   `output/linux.rs`, handle `UI_FF_UPLOAD` / `UI_FF_ERASE` (begin/end upload ioctls),
+   remember each effect's `strong_magnitude` / `weak_magnitude`, and on `EV_FF` play
+   (value > 0) / stop (value 0) report `max(strong, weak) >> 8` from `rumble_level()`.
+   Respect the effect's `replay.length` (stop after it unless the game repeats).
+5. Test with `fftest /dev/input/eventN` on the virtual device, then a game.
+
+**macOS**
+
+1. Build and run `cargo test`; measure the idle report rate.
+2. GUI controller test as for Linux (needs the Input Monitoring permission only for
+   reading; writing the output report goes through IOHIDManager via hidapi).
+3. Game rumble depends on the virtual gamepad first: `output/macos.rs`
+   (`IOHIDUserDevice`) must work as an input device. Then add an output report to its
+   HID descriptor, register a set-report callback, and turn the received report into a
+   0–255 level for `rumble_level()`. Whether games on macOS send rumble to a generic
+   HID gamepad at all (GameController framework) still needs checking.
 
 ## How to re-measure
 

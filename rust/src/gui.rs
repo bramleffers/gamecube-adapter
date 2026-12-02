@@ -27,6 +27,10 @@ pub struct GcVisualizerApp {
     frame:         u64,
     /// `on_steps` seen at the previous frame, to catch a pulsing motor.
     last_on_steps: u32,
+    last_report:   GcRawReport,
+    last_connected: bool,
+    /// Keep 60 fps until this moment (set whenever something changes).
+    busy_until:    Option<std::time::Instant>,
 }
 
 impl GcVisualizerApp {
@@ -35,7 +39,10 @@ impl GcVisualizerApp {
         connected: Arc<AtomicBool>,
         rumble: Arc<RumbleShared>,
     ) -> Self {
-        Self { state, connected, rumble, frame: 0, last_on_steps: 0 }
+        Self {
+            state, connected, rumble, frame: 0, last_on_steps: 0,
+            last_report: GcRawReport::default(), last_connected: false, busy_until: None,
+        }
     }
 
     /// Bottom bar: live rumble status, test strength and the test controls.
@@ -182,7 +189,25 @@ impl eframe::App for GcVisualizerApp {
             });
 
         // Repaint at ~60 fps
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        // 60 fps while something moves or rumbles; 20 fps when idle. Presenting
+        // frames is what costs CPU (the drawing itself is ~0.1 ms), and 50 ms is
+        // still quick to wake up when input starts.
+        let busy = report.buttons != self.last_report.buttons
+            || report.dpad != self.last_report.dpad
+            || report.left_x != self.last_report.left_x
+            || report.left_y != self.last_report.left_y
+            || report.cstick_x != self.last_report.cstick_x
+            || report.cstick_y != self.last_report.cstick_y
+            || report.l_trigger != self.last_report.l_trigger
+            || self.rumble.level() > 0
+            || connected != self.last_connected;
+        self.last_report = report;
+        self.last_connected = connected;
+        if busy {
+            self.busy_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
+        }
+        let fast = self.busy_until.is_some_and(|t| std::time::Instant::now() < t);
+        ctx.request_repaint_after(std::time::Duration::from_millis(if fast { 16 } else { 50 }));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

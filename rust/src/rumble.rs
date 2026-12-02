@@ -130,7 +130,9 @@ impl Ticker {
 
     /// Milliseconds to wait for a report before the next tick is due.
     pub fn wait_ms(&self) -> i32 {
-        self.next.saturating_duration_since(Instant::now()).as_millis().min(TICK.as_millis()) as i32
+        // Round up: a 0 ms wait would spin through the last millisecond of each tick.
+        let left = self.next.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
+        left.min(TICK.as_millis()) as i32
     }
 
     /// True once per tick. Skips missed ticks instead of bursting to catch up.

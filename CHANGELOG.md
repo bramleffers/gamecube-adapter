@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
   raise it (checkbox "Controller test" in the rumble bar)
 
 ### Changed
+- Rumble runs on a steady 8 ms clock instead of once per input report. The adapter
+  sends only ~7 reports/s while the controller is idle, which made holding L / R take
+  seconds to react and could make low rumble strengths pulse.
+- GUI redraws at 60 fps only while input changes or the motor runs, 20 fps otherwise
+  (idle CPU from ~55 % to ~2 % of one core on Windows)
 - GUI rumble bar: the motor state no longer misses a pulsing motor, "Intensity now"
   shows what is sent (game, mouse or controller test), and the bar uses dark widgets
   so it stays readable on a light system theme
