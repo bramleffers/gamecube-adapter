@@ -19,7 +19,7 @@ stages:
 
 variables:
   GIT_STRATEGY: none
-  GIT_SSH_URL: "ssh://git@192.168.0.119:2222/${CI_PROJECT_PATH}.git"
+  GIT_SSH_URL: "ssh://git@192.168.10.10:2222/${CI_PROJECT_PATH}.git"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST STAGE
