@@ -17,7 +17,13 @@ All notable changes to this project will be documented in this file.
 - GUI rumble bar: motor state, game strength, and a hold-to-rumble test with strength slider
 - `docs/PROTOCOL.md`: input/output report reference and porting notes for Linux/macOS rumble
 
+- GUI controller test: hold A to rumble at the test strength, hold L / R to lower /
+  raise it (checkbox "Controller test" in the rumble bar)
+
 ### Changed
+- GUI rumble bar: the motor state no longer misses a pulsing motor, "Intensity now"
+  shows what is sent (game, mouse or controller test), and the bar uses dark widgets
+  so it stays readable on a light system theme
 - License changed from MIT to GPL-3.0-or-later. Versions up to 1.2.0 stay available
   under MIT.
 - GUI: the photo with overlay dots is replaced by a vector GameCube controller ported

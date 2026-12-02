@@ -155,5 +155,9 @@ access to the adapter's hidraw node (same udev rule as for reading).
 
 - `skilzz_gc_driver --test` prints every input report (raw bytes + decoded buttons,
   D-pad and both trigger values).
-- The GUI (`--gui`) has a rumble bar at the bottom: live game strength, motor state,
-  and a **Hold to rumble** button with a strength slider to check the strength steps.
+- The GUI (`--gui`) has a rumble bar at the bottom: motor state, the intensity being
+  sent right now (and what the game asks for), and a **Hold to rumble** button with a
+  test-strength slider.
+- With **Controller test** on (GUI only), hold **A** on the controller to rumble at the
+  test strength, hold **L** to lower it and **R** to raise it (after ~300 ms, then
+  0→100 % in about 2 s). Turn it off while playing if A should not rumble.

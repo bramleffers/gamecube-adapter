@@ -29,7 +29,7 @@
 //!
 //! See `docs/PROTOCOL.md` for the full description for other platforms.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 use hidapi::{HidDevice, HidError};
 
@@ -64,20 +64,86 @@ impl Modulator {
 
 /// Rumble state shared between the virtual-gamepad side, the GUI and the
 /// HID thread that owns the adapter.
-#[derive(Default)]
 pub struct RumbleShared {
     /// Strength the game last requested (0–255).
     pub game: AtomicU8,
     /// Strength from the GUI "hold to rumble" test control (0–255).
     pub test: AtomicU8,
-    /// Whether the motor is switched on right now (for display).
+    /// Strength from the controller test (A held) (0–255).
+    pub pad: AtomicU8,
+    /// Test strength, set by the GUI slider and by holding L / R (0–255).
+    pub strength: AtomicU8,
+    /// Controller test on: A = rumble, hold L = weaker, hold R = stronger.
+    pub pad_test: AtomicBool,
+    /// Whether the motor is switched on right now.
     pub motor_on: AtomicBool,
+    /// Number of input reports with the motor on, so a display that samples
+    /// slower than 125 Hz still sees a motor that is pulsing.
+    pub on_steps: AtomicU32,
+}
+
+impl Default for RumbleShared {
+    fn default() -> Self {
+        Self {
+            game: AtomicU8::new(0),
+            test: AtomicU8::new(0),
+            pad: AtomicU8::new(0),
+            strength: AtomicU8::new(255),
+            pad_test: AtomicBool::new(true),
+            motor_on: AtomicBool::new(false),
+            on_steps: AtomicU32::new(0),
+        }
+    }
 }
 
 impl RumbleShared {
-    /// Effective strength: the stronger of the game request and the GUI test.
+    /// Effective strength: the strongest of game request, GUI test and pad test.
     pub fn level(&self) -> u8 {
-        self.game.load(Ordering::Relaxed).max(self.test.load(Ordering::Relaxed))
+        self.game.load(Ordering::Relaxed)
+            .max(self.test.load(Ordering::Relaxed))
+            .max(self.pad.load(Ordering::Relaxed))
+    }
+
+    /// Record the motor state decided for one input report.
+    pub fn record(&self, on: bool) {
+        self.motor_on.store(on, Ordering::Relaxed);
+        if on {
+            self.on_steps.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Reports an L/R trigger must be held before the strength starts to change
+/// (~300 ms at 125 Hz), so a normal press does not change it.
+pub const LONG_PRESS_REPORTS: u16 = 38;
+
+/// Controller test: hold A to rumble at the test strength; hold L to lower and
+/// R to raise that strength (one step per input report, 0→100 % in about 2 s).
+#[derive(Default)]
+pub struct PadTest {
+    l_held: u16,
+    r_held: u16,
+}
+
+impl PadTest {
+    /// `a`, `l`, `r`: whether A, L and R are held in this report.
+    pub fn update(&mut self, shared: &RumbleShared, a: bool, l: bool, r: bool) {
+        if !shared.pad_test.load(Ordering::Relaxed) {
+            *self = Self::default();
+            shared.pad.store(0, Ordering::Relaxed);
+            return;
+        }
+        self.l_held = if l { self.l_held.saturating_add(1) } else { 0 };
+        self.r_held = if r { self.r_held.saturating_add(1) } else { 0 };
+        let mut s = shared.strength.load(Ordering::Relaxed);
+        if self.l_held >= LONG_PRESS_REPORTS && self.r_held == 0 {
+            s = s.saturating_sub(1);
+        }
+        if self.r_held >= LONG_PRESS_REPORTS && self.l_held == 0 {
+            s = s.saturating_add(1);
+        }
+        shared.strength.store(s, Ordering::Relaxed);
+        shared.pad.store(if a { s } else { 0 }, Ordering::Relaxed);
     }
 }
 
@@ -175,5 +241,50 @@ mod tests {
         assert_eq!(s.level(), 200);
         s.test.store(0, Ordering::Relaxed);
         assert_eq!(s.level(), 40);
+        s.pad.store(90, Ordering::Relaxed);
+        assert_eq!(s.level(), 90);
+    }
+
+    #[test]
+    fn pad_test_a_rumbles_at_strength() {
+        let s = RumbleShared::default();
+        let mut p = PadTest::default();
+        s.strength.store(100, Ordering::Relaxed);
+        p.update(&s, true, false, false);
+        assert_eq!(s.pad.load(Ordering::Relaxed), 100);
+        p.update(&s, false, false, false);
+        assert_eq!(s.pad.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn pad_test_long_press_changes_strength() {
+        let s = RumbleShared::default();
+        let mut p = PadTest::default();
+        s.strength.store(100, Ordering::Relaxed);
+        // A short press does nothing.
+        for _ in 0..LONG_PRESS_REPORTS - 1 { p.update(&s, false, true, false); }
+        assert_eq!(s.strength.load(Ordering::Relaxed), 100);
+        // Holding on lowers it one step per report, down to 0.
+        for _ in 0..10 { p.update(&s, false, true, false); }
+        assert_eq!(s.strength.load(Ordering::Relaxed), 90);
+        for _ in 0..500 { p.update(&s, false, true, false); }
+        assert_eq!(s.strength.load(Ordering::Relaxed), 0);
+        // R raises it, up to 255.
+        for _ in 0..(LONG_PRESS_REPORTS as usize + 600) { p.update(&s, false, false, true); }
+        assert_eq!(s.strength.load(Ordering::Relaxed), 255);
+        // Holding both does nothing.
+        for _ in 0..200 { p.update(&s, false, true, true); }
+        assert_eq!(s.strength.load(Ordering::Relaxed), 255);
+    }
+
+    #[test]
+    fn pad_test_off_clears_level() {
+        let s = RumbleShared::default();
+        let mut p = PadTest::default();
+        p.update(&s, true, false, false);
+        assert!(s.pad.load(Ordering::Relaxed) > 0);
+        s.pad_test.store(false, Ordering::Relaxed);
+        p.update(&s, true, false, false);
+        assert_eq!(s.pad.load(Ordering::Relaxed), 0);
     }
 }

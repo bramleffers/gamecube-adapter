@@ -24,9 +24,9 @@ pub struct GcVisualizerApp {
     pub state:     Arc<Mutex<GcRawReport>>,
     pub connected: Arc<AtomicBool>,
     rumble:        Arc<RumbleShared>,
-    /// Strength used by the "Hold to rumble" test button (0–255).
-    test_strength: u8,
     frame:         u64,
+    /// `on_steps` seen at the previous frame, to catch a pulsing motor.
+    last_on_steps: u32,
 }
 
 impl GcVisualizerApp {
@@ -35,49 +35,66 @@ impl GcVisualizerApp {
         connected: Arc<AtomicBool>,
         rumble: Arc<RumbleShared>,
     ) -> Self {
-        Self { state, connected, rumble, test_strength: 255, frame: 0 }
+        Self { state, connected, rumble, frame: 0, last_on_steps: 0 }
     }
 
-    /// Bottom bar: live rumble status + a hold-to-test control.
+    /// Bottom bar: live rumble status, test strength and the test controls.
     fn rumble_panel(&mut self, ctx: &egui::Context) {
+        let pct = |v: u8| v as u32 * 100 / 255;
         egui::TopBottomPanel::bottom("rumble_panel")
             .frame(egui::Frame::none()
                 .fill(Color32::from_rgb(28, 25, 42))
                 .inner_margin(egui::Margin::symmetric(10.0, 6.0)))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let game     = self.rumble.game.load(Ordering::Relaxed);
-                    let motor_on = self.rumble.motor_on.load(Ordering::Relaxed);
+                let r = &self.rumble;
+                // On if the motor ran at any report since the last frame: at low
+                // strengths it only runs one report in a few, faster than 60 fps.
+                let steps    = r.on_steps.load(Ordering::Relaxed);
+                let motor_on = steps != self.last_on_steps || r.motor_on.load(Ordering::Relaxed);
+                self.last_on_steps = steps;
+                let level    = r.level();
+                let game     = r.game.load(Ordering::Relaxed);
+                let strength = r.strength.load(Ordering::Relaxed);
 
+                ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Rumble").strong());
                     let (dot, txt) = if motor_on {
                         (Color32::from_rgb(255, 120, 90), "motor ON ")
                     } else {
-                        (Color32::from_rgb(90, 85, 100), "motor off")
+                        (Color32::from_rgb(110, 104, 125), "motor off")
                     };
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, dot);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 5.0, dot);
                     ui.monospace(txt);
                     ui.separator();
 
-                    ui.label("Game");
-                    ui.add(egui::ProgressBar::new(game as f32 / 255.0)
-                        .desired_width(110.0)
-                        .text(format!("{:>3}%", game as u32 * 100 / 255)));
-                    ui.separator();
+                    ui.label("Intensity now");
+                    ui.add(egui::ProgressBar::new(level as f32 / 255.0)
+                        .desired_width(140.0)
+                        .text(format!("{:>3}%", pct(level))));
+                    ui.label(egui::RichText::new(format!("game {:>3}%", pct(game))).weak());
+                });
 
+                ui.horizontal(|ui| {
                     ui.label("Test strength");
-                    let mut pct = self.test_strength as u32 * 100 / 255;
-                    if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).changed() {
-                        self.test_strength = (pct * 255 / 100) as u8;
+                    let mut p = pct(strength);
+                    if ui.add(egui::Slider::new(&mut p, 0..=100).suffix("%")).changed() {
+                        r.strength.store((p * 255 / 100) as u8, Ordering::Relaxed);
                     }
                     let hold = ui.add(egui::Button::new("Hold to rumble")
                         .sense(egui::Sense::click_and_drag()));
-                    let pressed = hold.is_pointer_button_down_on();
-                    self.rumble.test.store(
-                        if pressed { self.test_strength } else { 0 },
+                    r.test.store(
+                        if hold.is_pointer_button_down_on() { strength } else { 0 },
                         Ordering::Relaxed,
                     );
+                    ui.separator();
+
+                    let mut pad = r.pad_test.load(Ordering::Relaxed);
+                    if ui.checkbox(&mut pad, "Controller test").changed() {
+                        r.pad_test.store(pad, Ordering::Relaxed);
+                    }
+                    ui.label(egui::RichText::new("hold A = rumble · hold L / R = weaker / stronger")
+                        .weak());
                 });
             });
     }
@@ -110,12 +127,16 @@ pub fn view_of(r: &GcRawReport) -> GcView {
 
 impl eframe::App for GcVisualizerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.frame == 0 {
+            // Dark widgets regardless of the system theme, to match the dark panels.
+            ctx.set_visuals(egui::Visuals::dark());
+        }
         self.rumble_panel(ctx);
         self.frame = self.frame.wrapping_add(1);
 
         let connected = self.connected.load(Ordering::Relaxed);
         let report    = *self.state.lock().unwrap();
-        let motor_on  = self.rumble.motor_on.load(Ordering::Relaxed);
+        let motor_on  = self.rumble.level() > 0;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BACKGROUND))

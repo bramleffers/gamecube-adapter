@@ -27,8 +27,8 @@ use std::{
     time::Duration,
 };
 use hid_reader::{HidReader, GcRawReport, GC_VID, GC_PID};
-use rumble::{RumbleShared, RumbleSync};
-use gc_mapping::{map_gc_to_gamepad, print_report};
+use rumble::{PadTest, RumbleShared, RumbleSync};
+use gc_mapping::{gc_btn, map_gc_to_gamepad, print_report};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -172,6 +172,7 @@ fn run_gui() {
                 connected.store(true, Ordering::SeqCst);
                 eprintln!("[OK] Adapter connected.");
                 let mut rumble = RumbleSync::default();
+                let mut pad_test = PadTest::default();
                 loop {
                     if !running.load(Ordering::SeqCst) {
                         rumble.stop(&device); // never leave the motor running
@@ -181,11 +182,20 @@ fn run_gui() {
                     match HidReader::read_report(&device) {
                         Some(report) => {
                             *state.lock().unwrap() = report;
+                            let held = |bit: u8| (report.buttons >> bit) & 1 == 1;
+                            // A trigger counts as held when clicked or pressed most of the way.
+                            pad_test.update(
+                                &rumble_shared,
+                                held(gc_btn::A),
+                                held(gc_btn::L_DIG) || report.l_trigger >> 4 >= 12,
+                                held(gc_btn::R_DIG) || report.l_trigger & 0x0F >= 12,
+                            );
                             let on = rumble.apply(&device, rumble_shared.level());
-                            rumble_shared.motor_on.store(on, Ordering::Relaxed);
+                            rumble_shared.record(on);
                         }
                         None => {
                             eprintln!("[!!] Adapter disconnected.");
+                            rumble_shared.pad.store(0, Ordering::Relaxed);
                             connected.store(false, Ordering::SeqCst);
                             break;
                         }
