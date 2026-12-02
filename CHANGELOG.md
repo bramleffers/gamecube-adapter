@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
 ### Fixed
 - Rust: button mapping corrected against a real adapter. Z and L click were swapped,
   the D-pad is a bitmask (not a hat switch; idle `0x00` was read as Up, so D-pad Up was
