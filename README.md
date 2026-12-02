@@ -170,10 +170,14 @@ enable **Generic Gamepad Support** if needed.
 
 Run with `--gui` to open a window showing the controller state in real time.
 
-- Click the gear icon (top-right corner) to open the **Overlay Adjust** panel.
-- Drag sliders to correct stick-dot positions if they look off.
-- Click **Save** (or just close the window) — settings persist to
-  `gc_overlay.cfg` next to the executable.
+- A vector GameCube controller lights up every button, the D-pad and both
+  trigger clicks, moves both sticks, and pushes the L/R triggers down with the
+  analog value (percentages top-left and top-right).
+- The controller drawing is ported from the input preview of the
+  [Lichii](https://gitlab.com/FermataRest/Lichii) emulator (Eden / yuzu, GPL).
+- The bottom bar shows rumble: motor state, the strength the game asks for, and a
+  **Hold to rumble** button with a strength slider. The drawing shakes while the
+  motor runs.
 
 ---
 
@@ -196,7 +200,7 @@ rust/src/output/             Platform virtual gamepad backends
   └─ macos.rs     ──► IOKit IOHIDUserDevice → virtual HID gamepad
 
 rust/src/gui.rs              egui/eframe live visualizer (all platforms)
-  └─ gc_overlay.cfg          persisted stick-position calibration (next to exe)
+  └─ gc_drawing.rs           vector controller drawing (coordinates in gc_shapes.rs)
 ```
 
 ### Button mapping
@@ -212,6 +216,7 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 | R (digital) | Right Thumb click  |
 | Start       | Start              |
 | L analog    | Left Trigger (0-255)|
+| R analog    | Right Trigger (0-255)|
 | Left stick  | Left Stick         |
 | C-stick     | Right Stick        |
 | D-pad       | D-pad              |
@@ -221,13 +226,15 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 | Byte | Field      | Notes                                       |
 |------|------------|---------------------------------------------|
 | 0    | Report ID  | 0x00 (stripped by macOS/some Windows backends → 7 bytes) |
-| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7 |
-| 2    | D-pad hat  | 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW; 8+=neutral |
+| 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 L_dig=b4 R_dig=b5 Z=b6 Start=b7 |
+| 2    | D-pad      | bitmask: Left=0x01 Right=0x02 Down=0x04 Up=0x08; 0x00=neutral |
 | 3    | Left X     | 0x00=left  0x80=centre  0xFF=right          |
 | 4    | Left Y     | 0x00=up    0x80=centre  0xFF=down (inverted) |
 | 5    | C-stick X  | same scale                                  |
 | 6    | C-stick Y  | same scale (inverted)                        |
-| 7    | L trigger  | 0x00=off → 0xFF=full                        |
+| 7    | Triggers   | high nibble = L, low nibble = R (0x0–0xF each) |
+
+Full reference, including the rumble output report: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ---
 
@@ -237,7 +244,7 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 README.md
 BUILDING.md                 Detailed build guide
 CHANGELOG.md                Version history
-LICENSE                     MIT license
+LICENSE                     GPL-3.0 license
 Launch GC Driver.bat        Windows launcher
 launch.sh                   Linux / macOS launcher
 img/                        Hardware reference photos
@@ -248,15 +255,18 @@ rust/
     main.rs                 Entry point, CLI flags, thread setup
     hid_reader.rs           HID device open + report parsing (+ tests)
     gc_mapping.rs           GcRawReport → GamepadState mapping (+ tests)
-    gui.rs                  egui/eframe visualizer + overlay calibration
+    gui.rs                  egui/eframe visualizer + rumble bar
+    gc_drawing.rs           vector GameCube controller (ported from Lichii)
+    gc_shapes.rs            controller outline coordinates (generated)
+    rumble.rs               rumble strength → motor on/off, output report
     output/
       mod.rs                GamepadOutput trait + platform factory
       windows.rs            ViGEm (Windows)
       linux.rs              uinput (Linux)
       macos.rs              IOKit IOHIDUserDevice (macOS) (+ tests)
   assets/
-    gc_controller.png       NintendoSpy GCN Indigo skin (CC licensed)
-    skin.xml                Button coordinate reference
+    gc_controller.png       NintendoSpy GCN Indigo skin (CC licensed), macOS app icon
+    skin.xml                NintendoSpy button coordinate reference
 cpp/
   CMakeLists.txt
   src/                      C++ implementation (Windows only)
@@ -268,7 +278,7 @@ cpp/
 
 ## Testing
 
-### Rust tests (80 tests)
+### Rust tests
 
 ```bash
 cd rust
@@ -305,13 +315,19 @@ mapping, struct layout, and constant validation.
 
 ## Known limitations
 
-- **One analog trigger channel**: the adapter exposes only `l_trigger` (byte 7).
-  The R trigger is mapped from the digital `R_dig` bit only.
-- **No rumble**: the output report (5 bytes) is not yet decoded.
+- **4-bit analog triggers**: byte 7 carries both triggers, 16 steps each.
+- **Rumble is on/off** in hardware; strength is emulated. Rumble works on Windows
+  only so far (see [docs/PROTOCOL.md](docs/PROTOCOL.md#porting-rumble)).
+- **The C++ build** still uses the old mapping and has no rumble.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+GPL-3.0-or-later — see [LICENSE](LICENSE).
+
+The controller drawing in `rust/src/gc_drawing.rs` and `rust/src/gc_shapes.rs` is
+ported from [Lichii](https://gitlab.com/FermataRest/Lichii)
+(Copyright 2020 yuzu Emulator Project, Copyright 2026 Eden Emulator Project), which is
+licensed GPL-3.0-or-later. Versions up to 1.2.0 of this project were released under MIT.
 
 ## Contributing
 

@@ -17,6 +17,8 @@ mod hid_reader;
 mod gc_mapping;
 mod output;
 mod gui;
+mod gc_drawing;
+mod gc_shapes;
 mod rumble;
 
 use std::{

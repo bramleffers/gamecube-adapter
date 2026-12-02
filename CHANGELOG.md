@@ -17,6 +17,15 @@ All notable changes to this project will be documented in this file.
 - GUI rumble bar: motor state, game strength, and a hold-to-rumble test with strength slider
 - `docs/PROTOCOL.md`: input/output report reference and porting notes for Linux/macOS rumble
 
+### Changed
+- License changed from MIT to GPL-3.0-or-later. Versions up to 1.2.0 stay available
+  under MIT.
+- GUI: the photo with overlay dots is replaced by a vector GameCube controller ported
+  from the [Lichii](https://gitlab.com/FermataRest/Lichii) input preview (Eden / yuzu,
+  GPL-3.0-or-later). It shows every button, the D-pad, both sticks and both analog
+  triggers, and shakes while the rumble motor runs. The overlay calibration
+  (`gc_overlay.cfg`, gear panel) is gone; the vector drawing needs none.
+
 ## [1.0.0] - 2026-03-15
 
 ### Added

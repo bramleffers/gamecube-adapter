@@ -3,7 +3,7 @@ name        = "skilzz-gc-driver"
 version     = "1.0.0"
 edition     = "2021"
 description = "Skilzz GameCube USB Adapter driver – maps VID_0B43/PID_0005 to virtual gamepad"
-license     = "MIT"
+license     = "GPL-3.0-or-later"
 readme      = "../README.md"
 keywords    = ["gamecube", "gamepad", "hid", "controller", "vigem"]
 categories  = ["hardware-support", "game-development"]
@@ -29,8 +29,8 @@ ctrlc = { version = "3", features = ["termination"] }
 # GUI visualizer — eframe/egui/glow works on Windows, Linux, macOS
 eframe = { version = "0.28", default-features = false, features = ["default_fonts", "glow"] }
 
-# PNG decoding for the embedded controller background image
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Triangulates the concave controller outlines for the GUI drawing
+earcutr = "0.4"
 
 # ── Platform-specific virtual gamepad output ──────────────────────────────────
 

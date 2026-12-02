@@ -134,13 +134,16 @@ gamecube-adapter/
 └── rust/                      Rust implementation (Windows, Linux, macOS)
     ├── Cargo.toml
     ├── assets/
-    │   ├── gc_controller.png  NintendoSpy GCN Indigo skin (CC-licensed)
-    │   └── skin.xml           reference overlay coordinates
+    │   ├── gc_controller.png  NintendoSpy GCN Indigo skin (CC-licensed), macOS app icon
+    │   └── skin.xml           NintendoSpy reference coordinates
     └── src/
         ├── main.rs            entry point, CLI flags, threading
         ├── hid_reader.rs      hidapi wrapper (cross-platform)
         ├── gc_mapping.rs      report parser + GamepadState mapping
+        ├── rumble.rs          rumble strength → motor on/off, output report
         ├── gui.rs             eframe/egui live controller visualizer
+        ├── gc_drawing.rs      vector GameCube controller (ported from Lichii, GPL)
+        ├── gc_shapes.rs       controller outline coordinates (generated)
         └── output/
             ├── mod.rs         GamepadOutput trait + platform factory
             ├── windows.rs     ViGEm virtual Xbox 360 controller
