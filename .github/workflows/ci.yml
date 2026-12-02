@@ -40,7 +40,7 @@ jobs:
       - name: Build and run C++ tests
         working-directory: cpp/test
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -o test_gc_mapping test_gc_mapping.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror -I ../src -o test_gc_mapping test_gc_mapping.cpp
           ./test_gc_mapping
 
   cpp-tests-windows:
@@ -48,10 +48,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ilammy/msvc-dev-cmd@v1
+
       - name: Build and run C++ tests (MSVC)
         working-directory: cpp/test
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          cl /std:c++17 /W4 /EHsc /Fe:test_gc_mapping.exe test_gc_mapping.cpp
+          cl /std:c++17 /W4 /EHsc /I ..\src /Fe:test_gc_mapping.exe test_gc_mapping.cpp
           test_gc_mapping.exe

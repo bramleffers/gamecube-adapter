@@ -1,0 +1,140 @@
+# Builds the four downloads for a version tag and attaches them to the GitHub
+# release (created if it does not exist yet):
+#
+#   Skilzz-GC-Driver-<ver>.dmg                    macOS installer (Intel + Apple Silicon)
+#   skilzz_gc_driver-<ver>-macos-universal        macOS CLI
+#   skilzz_gc_driver-<ver>-windows-x86_64.exe     Windows (MSVC)
+#   skilzz_gc_driver-<ver>-linux-x86_64           Linux (built on Ubuntu 22.04 for an older glibc)
+#
+# These file names are what bramleffers.nl links to through
+# releases/latest/download/<name>, so keep them stable.
+#
+# Runs on every pushed tag vX.Y.Z, or by hand for an existing tag:
+#   gh workflow run release.yml -f tag=v1.3.0
+
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build, e.g. v1.3.0'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ env.TAG }}' }
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build
+        working-directory: rust
+        run: |
+          cargo test
+          cargo build --release
+      - name: Package
+        run: |
+          V="${TAG#v}"
+          mkdir dist
+          cp rust/target/release/skilzz_gc_driver "dist/skilzz_gc_driver-${V}-linux-x86_64"
+          chmod +x dist/*
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist/* }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ env.TAG }}' }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build
+        working-directory: rust
+        run: |
+          cargo test
+          cargo build --release
+      - name: Package
+        shell: bash
+        run: |
+          V="${TAG#v}"
+          mkdir dist
+          cp rust/target/release/skilzz_gc_driver.exe "dist/skilzz_gc_driver-${V}-windows-x86_64.exe"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/* }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ env.TAG }}' }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-darwin,x86_64-apple-darwin' }
+      - name: Test and build (universal)
+        working-directory: rust
+        run: |
+          cargo test
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+      - name: Package CLI and DMG
+        run: |
+          V="${TAG#v}"
+          mkdir dist
+          lipo -create -output "dist/skilzz_gc_driver-${V}-macos-universal" \
+            rust/target/aarch64-apple-darwin/release/skilzz_gc_driver \
+            rust/target/x86_64-apple-darwin/release/skilzz_gc_driver
+          chmod +x dist/*
+          lipo -info dist/*
+          (cd dist && bash ../packaging/macos/build-dmg.sh "skilzz_gc_driver-${V}-macos-universal" "${V}")
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/* }
+
+  release:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ env.TAG }}', fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${TAG#v}"
+          git fetch --force --tags origin
+          {
+            echo "## Skilzz GameCube USB Adapter Driver ${TAG}"
+            echo
+            git tag -l --format='%(contents:body)' "${TAG}"
+            echo
+            echo "### Downloads"
+            echo
+            echo "| Platform | File | Notes |"
+            echo "|----------|------|-------|"
+            echo "| **macOS installer** | \`Skilzz-GC-Driver-${V}.dmg\` | .app bundle, Intel + Apple Silicon |"
+            echo "| **macOS CLI** | \`skilzz_gc_driver-${V}-macos-universal\` | Universal binary for the terminal |"
+            echo "| **Windows** | \`skilzz_gc_driver-${V}-windows-x86_64.exe\` | Needs the [ViGEm Bus Driver](https://github.com/nefarius/ViGEmBus/releases) |"
+            echo "| **Linux** | \`skilzz_gc_driver-${V}-linux-x86_64\` | Needs uinput and hidraw access, see the README |"
+            echo
+            echo "Checksums: \`SHA256SUMS.txt\`. Full list of changes: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md)."
+          } > notes.md
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+            gh release edit "${TAG}" --notes-file notes.md --latest
+          else
+            gh release create "${TAG}" dist/* --title "Skilzz GC Driver ${TAG}" --notes-file notes.md --latest
+          fi
