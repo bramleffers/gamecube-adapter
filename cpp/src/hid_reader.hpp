@@ -3,6 +3,8 @@
 // Opens the Gamecube USB Adaptor (VID_0B43 / PID_0005) using the Windows HID
 // API and provides a blocking ReadReport() call for the main driver loop.
 
+#include "gc_report.hpp"
+
 #include <Windows.h>
 #include <hidsdi.h>
 #include <setupapi.h>
@@ -19,31 +21,7 @@ inline constexpr USHORT GC_PID = 0x0005;
 inline constexpr DWORD  GC_REPORT_LEN = 8;   // includes report-ID byte
 
 // ─── Raw 8-byte HID input report ──────────────────────────────────────────────
-// Layout (verified against live device, idle = 00 00 00 80 80 80 80 00):
-//
-//  Byte 0  Report ID         always 0x00
-//  Byte 1  Buttons (mask)    A=b0 B=b1 X=b2 Y=b3 Z=b4 R_dig=b5 L_dig=b6 Start=b7
-//  Byte 2  D-pad             hat nibble in bits 3:0  (0=N 1=NE 2=E 3=SE 4=S
-//                            5=SW 6=W 7=NW 0x0F/0x00=neutral) + high bits spare
-//  Byte 3  Left  stick X     0x00=left  0x80=center  0xFF=right
-//  Byte 4  Left  stick Y     0x00=up    0x80=center  0xFF=down  (inverted in GC)
-//  Byte 5  C-stick X         same scale as left stick
-//  Byte 6  C-stick Y         same scale
-//  Byte 7  L-trigger analog  0x00=off   0xFF=fully pressed
-//
-// NOTE: Run diagnose_buttons.ps1 to confirm exact bit positions for your unit.
-#pragma pack(push, 1)
-struct GCRawReport {
-    uint8_t report_id;
-    uint8_t buttons;
-    uint8_t dpad;
-    uint8_t left_x;
-    uint8_t left_y;
-    uint8_t cstick_x;
-    uint8_t cstick_y;
-    uint8_t l_trigger;
-};
-#pragma pack(pop)
+// GCRawReport and its byte layout live in gc_report.hpp (portable, no Windows).
 static_assert(sizeof(GCRawReport) == GC_REPORT_LEN, "report size mismatch");
 
 // ─── HidReader ────────────────────────────────────────────────────────────────

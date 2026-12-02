@@ -5,20 +5,30 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
-- Rust: button mapping corrected against a real adapter — Z and L click were swapped,
+- Rust: button mapping corrected against a real adapter. Z and L click were swapped,
   the D-pad is a bitmask (not a hat switch; idle `0x00` was read as Up, so D-pad Up was
   always held), and byte 7 holds both analog triggers (L = high nibble, R = low nibble)
 - GUI visualizer shows the D-pad and both trigger bars with the corrected layout
+- C++ (Windows driver): the same three fixes (D-pad bits, Z/L click, both analog
+  triggers). The report struct moved to a portable `gc_report.hpp`, and the unit
+  tests now include the real `gc_mapping.hpp` instead of a duplicated copy that
+  could drift; the CMake test target got the include paths it needs.
 
 ### Added
 - Rumble on Windows: game rumble requests (ViGEm notification) drive the adapter motor
   (output report bit 0 of byte 3); strength is emulated by switching the motor on for a
   share of the input reports, and the motor is switched off on exit/disconnect
+- Rumble on Linux: the uinput pad advertises `FF_RUMBLE`; uploads, erases and play/stop
+  from games drive the adapter motor (tested with `fftest` and an end-to-end uinput test)
+- Rumble to the adapter verified on macOS (GUI hold-to-rumble and strength slider);
+  game rumble on macOS still waits for the virtual gamepad
 - GUI rumble bar: motor state, game strength, and a hold-to-rumble test with strength slider
 - `docs/PROTOCOL.md`: input/output report reference and porting notes for Linux/macOS rumble
-
 - GUI controller test: hold A to rumble at the test strength, hold L / R to lower /
   raise it (checkbox "Controller test" in the rumble bar)
+- `moonlight/`: SDL controller mapping for the adapter plus an installer (LaunchAgent)
+  so Moonlight on macOS uses the adapter directly, without the driver. Tested in-game
+  through Moonlight 6.2, Sunshine and a Switch emulator.
 
 ### Changed
 - Rumble runs on a steady 8 ms clock instead of once per input report. The adapter

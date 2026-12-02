@@ -152,6 +152,31 @@ gamepad.  SDL2 (which Steam and most modern Linux games use) picks it up
 automatically.  In Steam, go to **Big Picture → Controller Settings** and
 enable **Generic Gamepad Support** if needed.
 
+### Moonlight on macOS (no driver needed)
+
+To stream games to another PC with [Moonlight](https://moonlight-stream.org), you
+don't need the driver at all: Moonlight's SDL reads the adapter directly once it has a
+controller mapping. On the host (Sunshine), the adapter then shows up as an Xbox 360
+controller.
+
+```bash
+bash moonlight/install-moonlight-mapping.sh               # once; survives reboots
+bash moonlight/install-moonlight-mapping.sh --uninstall
+```
+
+Then quit and reopen Moonlight. Its log (`/tmp/Moonlight-*.log`) shows
+`Gamepad 0 (player 0) is: GameCube Adapter (Skilzz)` when a stream starts.
+
+- The mapping is in [`moonlight/gc-adapter.sdlmap`](moonlight/gc-adapter.sdlmap). It is
+  tuned for Switch emulators that map an Xbox pad by position: GC A/B/X/Y become Switch
+  A/B/X/Y, analog L/R become ZL/ZR, the L/R clicks become L/R, Z becomes Minus, and
+  Start becomes Plus.
+- The installer also sets `SDL_JOYSTICK_MFI=0`. Without it, Apple's GameController layer
+  claims the adapter and SDL never lists it.
+- **Don't run the driver at the same time.** It opens the adapter exclusively.
+- Moonlight only forwards controller input while its window is in front, unless
+  "process gamepad input in the background" is on.
+
 ---
 
 ## CLI flags
@@ -215,8 +240,8 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 | L (digital) | Left Shoulder LB   |
 | R (digital) | Right Thumb click  |
 | Start       | Start              |
-| L analog    | Left Trigger (0-255)|
-| R analog    | Right Trigger (0-255)|
+| L analog    | Left Trigger (0-255, from 16 steps)|
+| R analog    | Right Trigger (0-255, from 16 steps)|
 | Left stick  | Left Stick         |
 | C-stick     | Right Stick        |
 | D-pad       | D-pad              |
@@ -227,12 +252,16 @@ rust/src/gui.rs              egui/eframe live visualizer (all platforms)
 |------|------------|---------------------------------------------|
 | 0    | Report ID  | 0x00 (stripped by macOS/some Windows backends → 7 bytes) |
 | 1    | Buttons    | A=b0 B=b1 X=b2 Y=b3 L_dig=b4 R_dig=b5 Z=b6 Start=b7 |
-| 2    | D-pad      | bitmask: Left=0x01 Right=0x02 Down=0x04 Up=0x08; 0x00=neutral |
+| 2    | D-pad bits | Left=0x01 Right=0x02 Down=0x04 Up=0x08; 0x00=released; a diagonal sets two bits (not a hat switch) |
 | 3    | Left X     | 0x00=left  0x80=centre  0xFF=right          |
 | 4    | Left Y     | 0x00=up    0x80=centre  0xFF=down (inverted) |
 | 5    | C-stick X  | same scale                                  |
 | 6    | C-stick Y  | same scale (inverted)                        |
-| 7    | Triggers   | high nibble = L, low nibble = R (0x0–0xF each) |
+| 7    | Triggers   | high nibble = L analog, low nibble = R analog, 0-15 each |
+
+Measured on the adapter (2026-11-20) and confirmed by its HID report descriptor:
+12 buttons (8 + the 4 D-pad bits), axes X/Y/Rz/Z (8-bit: LX, LY, CX, CY) and
+Rx/Ry (4-bit: R, L). The L and R clicks only set at the end of the analog travel.
 
 Full reference, including the rumble output report: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -269,9 +298,9 @@ rust/
     skin.xml                NintendoSpy button coordinate reference
 cpp/
   CMakeLists.txt
-  src/                      C++ implementation (Windows only)
+  src/                      C++ implementation (Windows; gc_report.hpp and gc_mapping.hpp are portable)
   test/
-    test_gc_mapping.cpp     42 portable unit tests
+    test_gc_mapping.cpp     37 portable unit tests against the real gc_mapping.hpp
 ```
 
 ---
@@ -287,18 +316,19 @@ cargo test
 
 Tests cover:
 - Axis conversion (center, extremes, inversion, clamping, symmetry)
-- Hat switch / D-pad translation (all 8 directions + neutral)
+- D-pad bit translation (4 directions, diagonals, released)
+- Both analog triggers (high/low nibble of the trigger byte)
 - Full GC → GamepadState mapping (every button, sticks, triggers)
 - macOS HID report builder (byte layout, endianness, Y-axis negation)
 - Constant consistency (XInput bit positions, no overlap, gc_btn uniqueness)
 - Struct parsing (`GcRawReport::from_bytes`, defaults)
 
-### C++ tests (42 tests)
+### C++ tests (37 tests)
 
 ```bash
 # Cross-platform (no Windows SDK required):
 cd cpp/test
-g++ -std=c++17 -Wall -Wextra -Werror -o test_gc_mapping test_gc_mapping.cpp
+g++ -std=c++17 -Wall -Wextra -Werror -I../src -o test_gc_mapping test_gc_mapping.cpp
 ./test_gc_mapping
 
 # Via CMake (Windows):
@@ -308,7 +338,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-Tests cover the same mapping logic as Rust: axis conversion, hat switch, full
+Tests cover the same mapping logic as Rust: axis conversion, D-pad bits, full
 mapping, struct layout, and constant validation.
 
 ---
@@ -316,9 +346,11 @@ mapping, struct layout, and constant validation.
 ## Known limitations
 
 - **4-bit analog triggers**: byte 7 carries both triggers, 16 steps each.
-- **Rumble is on/off** in hardware; strength is emulated. Rumble works on Windows
-  only so far (see [docs/PROTOCOL.md](docs/PROTOCOL.md#porting-rumble)).
-- **The C++ build** still uses the old mapping and has no rumble.
+- **Rumble is on/off** in hardware; strength is emulated. Game rumble works on
+  Windows (ViGEm) and Linux (uinput force feedback). On macOS the GUI rumble test
+  works, but game rumble waits for the virtual gamepad (see
+  [docs/PROTOCOL.md](docs/PROTOCOL.md#porting-rumble)).
+- **The C++ build** has the corrected report layout but no rumble.
 
 ## License
 
@@ -334,4 +366,4 @@ licensed GPL-3.0-or-later. Versions up to 1.2.0 of this project were released un
 PRs welcome — especially:
 - Adapter support for other GC USB adapters (different VID/PID)
 - Button remapping config file
-- Rumble / force feedback support
+- Game rumble on macOS (needs the virtual gamepad first)
