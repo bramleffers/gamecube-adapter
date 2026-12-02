@@ -24,10 +24,10 @@ mod rumble;
 use std::{
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
-use hid_reader::{HidReader, GcRawReport, GC_VID, GC_PID};
-use rumble::{PadTest, RumbleShared, RumbleSync};
+use hid_reader::{HidReader, GcRawReport, Poll, GC_VID, GC_PID};
+use rumble::{PadTest, RumbleShared, RumbleSync, Ticker};
 use gc_mapping::{gc_btn, map_gc_to_gamepad, print_report};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -111,14 +111,15 @@ fn main() {
         };
         println!("[OK] Adapter connected.");
         let mut rumble = RumbleSync::default();
+        let mut ticker = Ticker::new();
 
         loop {
             if !running.load(Ordering::SeqCst) {
                 rumble.stop(&device); // never leave the motor running
                 return;
             }
-            match HidReader::read_report(&device) {
-                Some(report) => {
+            match HidReader::poll_report(&device, ticker.wait_ms()) {
+                Poll::Report(report) => {
                     if test_mode {
                         print_report(&report);
                     } else if let Some(ref mut out) = gamepad_out {
@@ -126,12 +127,18 @@ fn main() {
                         if let Err(e) = out.update(&state) {
                             eprintln!("[!!] Output error: {}", e);
                         }
-                        rumble.apply(&device, out.rumble_level());
                     }
                 }
-                None => {
+                Poll::Idle => {}
+                Poll::Disconnected => {
                     println!("[!!] Adapter disconnected.");
                     break;
+                }
+            }
+            // Rumble on a steady clock: the adapter goes quiet when input is idle.
+            if ticker.due() {
+                if let Some(ref out) = gamepad_out {
+                    rumble.apply(&device, out.rumble_level());
                 }
             }
         }
@@ -173,32 +180,40 @@ fn run_gui() {
                 eprintln!("[OK] Adapter connected.");
                 let mut rumble = RumbleSync::default();
                 let mut pad_test = PadTest::default();
+                let mut ticker = Ticker::new();
+                let mut report = GcRawReport::default();
                 loop {
                     if !running.load(Ordering::SeqCst) {
                         rumble.stop(&device); // never leave the motor running
                         rumble_shared.motor_on.store(false, Ordering::Relaxed);
                         return;
                     }
-                    match HidReader::read_report(&device) {
-                        Some(report) => {
-                            *state.lock().unwrap() = report;
-                            let held = |bit: u8| (report.buttons >> bit) & 1 == 1;
-                            // A trigger counts as held when clicked or pressed most of the way.
-                            pad_test.update(
-                                &rumble_shared,
-                                held(gc_btn::A),
-                                held(gc_btn::L_DIG) || report.l_trigger >> 4 >= 12,
-                                held(gc_btn::R_DIG) || report.l_trigger & 0x0F >= 12,
-                            );
-                            let on = rumble.apply(&device, rumble_shared.level());
-                            rumble_shared.record(on);
+                    match HidReader::poll_report(&device, ticker.wait_ms()) {
+                        Poll::Report(r) => {
+                            report = r;
+                            *state.lock().unwrap() = r;
                         }
-                        None => {
+                        Poll::Idle => {} // no change since the last report
+                        Poll::Disconnected => {
                             eprintln!("[!!] Adapter disconnected.");
                             rumble_shared.pad.store(0, Ordering::Relaxed);
                             connected.store(false, Ordering::SeqCst);
                             break;
                         }
+                    }
+                    // Steady 125 Hz, whether or not the adapter sent anything.
+                    if ticker.due() {
+                        let held = |bit: u8| (report.buttons >> bit) & 1 == 1;
+                        // A trigger counts as held when clicked or pressed most of the way.
+                        pad_test.update(
+                            &rumble_shared,
+                            held(gc_btn::A),
+                            held(gc_btn::L_DIG) || report.l_trigger >> 4 >= 12,
+                            held(gc_btn::R_DIG) || report.l_trigger & 0x0F >= 12,
+                            Instant::now(),
+                        );
+                        let on = rumble.apply(&device, rumble_shared.level());
+                        rumble_shared.record(on);
                     }
                 }
             }

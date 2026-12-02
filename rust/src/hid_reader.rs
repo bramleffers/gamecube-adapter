@@ -131,10 +131,12 @@ impl HidReader {
         self.api.open(GC_VID, GC_PID)
     }
 
-    /// Read one 8-byte report from an already-opened device.
-    /// Returns `None` if the device disconnected.
-    /// `Ok(0)` from read_timeout means the poll timed out with no data –
-    /// we treat that as "retry" rather than disconnect.
+    /// Wait at most `timeout_ms` for one 8-byte report from an opened device.
+    ///
+    /// The adapter only sends ~7 reports per second while nothing changes (and
+    /// ~125 per second while sticks or buttons move), so anything that must run
+    /// on a steady clock (rumble, hold timers) polls with a short timeout and
+    /// treats `Idle` as "state unchanged". A read error means disconnected.
     ///
     /// ## Platform quirk
     ///
@@ -147,10 +149,10 @@ impl HidReader {
     /// hidapi may zero-pad to 8 bytes in some configurations — those 8 bytes
     /// do NOT start with the report ID, so we must parse from buf[0] on macOS
     /// regardless of length.
-    pub fn read_report(device: &HidDevice) -> Option<GcRawReport> {
+    pub fn poll_report(device: &HidDevice, timeout_ms: i32) -> Poll {
         let mut buf = [0u8; 8];
-        loop {
-            match device.read_timeout(&mut buf, 1000) {
+        {
+            match device.read_timeout(&mut buf, timeout_ms) {
                 Ok(n @ 7..=8) => {
                     // macOS IOHIDManager always strips the report-ID byte for
                     // report-ID-0 devices, so data starts at buf[0] whether we
@@ -159,7 +161,7 @@ impl HidReader {
                     #[cfg(target_os = "macos")]
                     {
                         let _ = n; // used only for the match arm
-                        return Some(GcRawReport {
+                        return Poll::Report(GcRawReport {
                             report_id: 0x00,
                             buttons:   buf[0],
                             dpad:      buf[1],
@@ -173,9 +175,9 @@ impl HidReader {
                     #[cfg(not(target_os = "macos"))]
                     {
                         if n == 8 {
-                            return Some(GcRawReport::from_bytes(&buf));
+                            return Poll::Report(GcRawReport::from_bytes(&buf));
                         } else {
-                            return Some(GcRawReport {
+                            return Poll::Report(GcRawReport {
                                 report_id: 0x00,
                                 buttons:   buf[0],
                                 dpad:      buf[1],
@@ -188,16 +190,23 @@ impl HidReader {
                         }
                     }
                 }
-                Ok(0) => continue,  // poll timeout, no data yet – retry
+                Ok(0) => Poll::Idle,  // timeout, no new report
                 Ok(n) => {
                     eprintln!("[HID] unexpected read size: {} bytes", n);
-                    return None;
+                    Poll::Disconnected
                 }
                 Err(e) => {
                     eprintln!("[HID] read error: {}", e);
-                    return None;
+                    Poll::Disconnected
                 }
             }
         }
     }
+}
+
+/// Result of [`HidReader::poll_report`].
+pub enum Poll {
+    Report(GcRawReport),
+    Idle,
+    Disconnected,
 }

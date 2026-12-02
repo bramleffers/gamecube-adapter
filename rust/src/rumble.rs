@@ -30,6 +30,7 @@
 //! See `docs/PROTOCOL.md` for the full description for other platforms.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::time::{Duration, Instant};
 
 use hidapi::{HidDevice, HidError};
 
@@ -113,36 +114,85 @@ impl RumbleShared {
     }
 }
 
-/// Reports an L/R trigger must be held before the strength starts to change
-/// (~300 ms at 125 Hz), so a normal press does not change it.
-pub const LONG_PRESS_REPORTS: u16 = 38;
+/// Rumble update interval. The adapter sends ~125 reports/s only while input
+/// changes (about 7/s when idle), so rumble runs on its own clock instead.
+pub const TICK: Duration = Duration::from_millis(8);
+
+/// Fixed-rate clock for the rumble loop.
+pub struct Ticker {
+    next: Instant,
+}
+
+impl Ticker {
+    pub fn new() -> Self {
+        Self { next: Instant::now() + TICK }
+    }
+
+    /// Milliseconds to wait for a report before the next tick is due.
+    pub fn wait_ms(&self) -> i32 {
+        self.next.saturating_duration_since(Instant::now()).as_millis().min(TICK.as_millis()) as i32
+    }
+
+    /// True once per tick. Skips missed ticks instead of bursting to catch up.
+    pub fn due(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.next {
+            return false;
+        }
+        self.next += TICK;
+        if self.next <= now {
+            self.next = now + TICK;
+        }
+        true
+    }
+}
+
+/// How long L or R must be held before the strength starts to change, so a
+/// normal press does not change it.
+pub const LONG_PRESS: Duration = Duration::from_millis(300);
+/// Strength change per second while L or R is held (0→100 % in 2 s).
+pub const RAMP_PER_SEC: f32 = 128.0;
 
 /// Controller test: hold A to rumble at the test strength; hold L to lower and
-/// R to raise that strength (one step per input report, 0→100 % in about 2 s).
+/// R to raise that strength. Time based, so it works at any report rate.
 #[derive(Default)]
 pub struct PadTest {
-    l_held: u16,
-    r_held: u16,
+    l_since: Option<Instant>,
+    r_since: Option<Instant>,
+    last: Option<Instant>,
+    /// Fraction of a strength step carried over between updates.
+    carry: f32,
 }
 
 impl PadTest {
-    /// `a`, `l`, `r`: whether A, L and R are held in this report.
-    pub fn update(&mut self, shared: &RumbleShared, a: bool, l: bool, r: bool) {
+    /// `a`, `l`, `r`: whether A, L and R are held right now.
+    pub fn update(&mut self, shared: &RumbleShared, a: bool, l: bool, r: bool, now: Instant) {
         if !shared.pad_test.load(Ordering::Relaxed) {
             *self = Self::default();
             shared.pad.store(0, Ordering::Relaxed);
             return;
         }
-        self.l_held = if l { self.l_held.saturating_add(1) } else { 0 };
-        self.r_held = if r { self.r_held.saturating_add(1) } else { 0 };
+        let dt = self.last.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32().min(0.5));
+        self.last = Some(now);
+        self.l_since = if l { Some(self.l_since.unwrap_or(now)) } else { None };
+        self.r_since = if r { Some(self.r_since.unwrap_or(now)) } else { None };
+        let long = |since: Option<Instant>| since.is_some_and(|t| now - t >= LONG_PRESS);
+
+        let dir = match (long(self.l_since) && !r, long(self.r_since) && !l) {
+            (true, false) => -1.0,
+            (false, true) => 1.0,
+            _ => 0.0,
+        };
         let mut s = shared.strength.load(Ordering::Relaxed);
-        if self.l_held >= LONG_PRESS_REPORTS && self.r_held == 0 {
-            s = s.saturating_sub(1);
+        if dir != 0.0 {
+            self.carry += dir * RAMP_PER_SEC * dt;
+            let steps = self.carry.trunc();
+            self.carry -= steps;
+            s = (s as f32 + steps).clamp(0.0, 255.0) as u8;
+            shared.strength.store(s, Ordering::Relaxed);
+        } else {
+            self.carry = 0.0;
         }
-        if self.r_held >= LONG_PRESS_REPORTS && self.l_held == 0 {
-            s = s.saturating_add(1);
-        }
-        shared.strength.store(s, Ordering::Relaxed);
         shared.pad.store(if a { s } else { 0 }, Ordering::Relaxed);
     }
 }
@@ -245,14 +295,23 @@ mod tests {
         assert_eq!(s.level(), 90);
     }
 
+    /// Drive a PadTest at 125 Hz for `ms` milliseconds from `*t`.
+    fn hold(p: &mut PadTest, s: &RumbleShared, t: &mut Instant, ms: u64, a: bool, l: bool, r: bool) {
+        for _ in 0..ms / 8 {
+            *t += TICK;
+            p.update(s, a, l, r, *t);
+        }
+    }
+
     #[test]
     fn pad_test_a_rumbles_at_strength() {
         let s = RumbleShared::default();
         let mut p = PadTest::default();
+        let mut t = Instant::now();
         s.strength.store(100, Ordering::Relaxed);
-        p.update(&s, true, false, false);
+        hold(&mut p, &s, &mut t, 16, true, false, false);
         assert_eq!(s.pad.load(Ordering::Relaxed), 100);
-        p.update(&s, false, false, false);
+        hold(&mut p, &s, &mut t, 16, false, false, false);
         assert_eq!(s.pad.load(Ordering::Relaxed), 0);
     }
 
@@ -260,31 +319,64 @@ mod tests {
     fn pad_test_long_press_changes_strength() {
         let s = RumbleShared::default();
         let mut p = PadTest::default();
-        s.strength.store(100, Ordering::Relaxed);
+        let mut t = Instant::now();
+        s.strength.store(128, Ordering::Relaxed);
         // A short press does nothing.
-        for _ in 0..LONG_PRESS_REPORTS - 1 { p.update(&s, false, true, false); }
-        assert_eq!(s.strength.load(Ordering::Relaxed), 100);
-        // Holding on lowers it one step per report, down to 0.
-        for _ in 0..10 { p.update(&s, false, true, false); }
-        assert_eq!(s.strength.load(Ordering::Relaxed), 90);
-        for _ in 0..500 { p.update(&s, false, true, false); }
+        hold(&mut p, &s, &mut t, 280, false, true, false);
+        assert_eq!(s.strength.load(Ordering::Relaxed), 128);
+        // Released and pressed again: the timer restarts.
+        hold(&mut p, &s, &mut t, 16, false, false, false);
+        hold(&mut p, &s, &mut t, 280, false, true, false);
+        assert_eq!(s.strength.load(Ordering::Relaxed), 128);
+        // Held on: ~128 steps per second down.
+        hold(&mut p, &s, &mut t, 520, false, true, false);
+        let low = s.strength.load(Ordering::Relaxed);
+        assert!((60..=80).contains(&low), "after ~0.5 s of ramp: {low}");
+        hold(&mut p, &s, &mut t, 3000, false, true, false);
         assert_eq!(s.strength.load(Ordering::Relaxed), 0);
         // R raises it, up to 255.
-        for _ in 0..(LONG_PRESS_REPORTS as usize + 600) { p.update(&s, false, false, true); }
+        hold(&mut p, &s, &mut t, 3000, false, false, true);
         assert_eq!(s.strength.load(Ordering::Relaxed), 255);
         // Holding both does nothing.
-        for _ in 0..200 { p.update(&s, false, true, true); }
+        hold(&mut p, &s, &mut t, 2000, false, true, true);
         assert_eq!(s.strength.load(Ordering::Relaxed), 255);
+    }
+
+    #[test]
+    fn pad_test_ramp_ignores_update_rate() {
+        // Same 1.3 s hold, at 125 Hz and at the adapter's idle ~7 Hz.
+        let run = |step_ms: u64| {
+            let s = RumbleShared::default();
+            let mut p = PadTest::default();
+            let mut t = Instant::now();
+            s.strength.store(255, Ordering::Relaxed);
+            p.update(&s, false, true, false, t);
+            for _ in 0..1300 / step_ms {
+                t += Duration::from_millis(step_ms);
+                p.update(&s, false, true, false, t);
+            }
+            s.strength.load(Ordering::Relaxed) as i32
+        };
+        let (fast, slow) = (run(8), run(140));
+        assert!((fast - slow).abs() <= 20, "125 Hz {fast} vs 7 Hz {slow}");
+        assert!(fast < 140, "should have ramped ~1 s worth: {fast}");
     }
 
     #[test]
     fn pad_test_off_clears_level() {
         let s = RumbleShared::default();
         let mut p = PadTest::default();
-        p.update(&s, true, false, false);
+        let t = Instant::now();
+        p.update(&s, true, false, false, t);
         assert!(s.pad.load(Ordering::Relaxed) > 0);
         s.pad_test.store(false, Ordering::Relaxed);
-        p.update(&s, true, false, false);
+        p.update(&s, true, false, false, t);
         assert_eq!(s.pad.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn ticker_wait_is_bounded() {
+        let t = Ticker::new();
+        assert!((0..=8).contains(&t.wait_ms()));
     }
 }
