@@ -4,11 +4,12 @@
 // All button bit positions are named constants – adjust them after running
 // diagnose_buttons.ps1 if your unit differs.
 //
-// On Windows the XUSB_* types come from ViGEm. Elsewhere (the unit tests), the
-// includer defines USHORT, XUSB_REPORT and the XUSB_GAMEPAD_* constants first.
+// On Windows the XUSB_* types come from ViGEm. The unit tests (any OS) define
+// GC_PORTABLE_TYPES plus USHORT, XUSB_REPORT and the XUSB_GAMEPAD_* constants
+// first, so they build without the ViGEm SDK.
 
 #include "gc_report.hpp"
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(GC_PORTABLE_TYPES)
 #include <Windows.h>
 #include <ViGEm/Client.h>   // for XUSB_REPORT / XUSB_GAMEPAD_* constants
 #endif
