@@ -28,8 +28,11 @@ sends ~125/s. So "no report" does not mean "no change" and does not mean "gone":
 - Anything timed (rumble steps, button hold timers) must run on a clock, never count
   reports. Counting reports made a 300 ms hold take ~5 s when idle.
 
-Check that Linux (hidraw) and macOS (IOHIDManager) deliver the same idle rate; the
-code works either way, but it is worth one measurement per platform.
+Measured on macOS (2026-12-02, MacBook Pro M2 Max, via a USB-C hub): **46 identical
+idle reports in 6.9 s (~6.6/s)**, the same as Windows.
+
+Linux (hidraw) is not measured yet; the code works either way, but it is worth one
+measurement per platform.
 
 ## Input report (adapter → host)
 
@@ -161,11 +164,13 @@ game's rumble request**.
 |----------|----------------------------|--------|
 | Windows  | ViGEm notification (`request_notification`, feature `unstable_xtarget_notification`) → `max(large_motor, small_motor)` | done |
 | Linux    | uinput device with `EV_FF` + `FF_RUMBLE`; handle `UI_FF_UPLOAD` / `UI_FF_ERASE`, keep each effect's magnitude, and on `EV_FF` play/stop events report `max(strong, weak) >> 8` while the effect plays | to do |
-| macOS    | virtual device needs an output report in its HID descriptor and a set-report callback on the `IOHIDUserDevice`; turn the received report into a 0–255 level | to do (virtual output itself is not done yet) |
+| macOS    | virtual device needs an output report in its HID descriptor and a set-report callback on the `IOHIDUserDevice`; turn the received report into a 0–255 level | to do (virtual output itself is not done yet; rumble to the adapter from the GUI works) |
 
-Writing the output report to the adapter already works on all platforms through
-hidapi (`HidDevice::write` with the 5-byte report). On Linux the user needs write
-access to the adapter's hidraw node (same udev rule as for reading).
+Writing the output report to the adapter goes through hidapi (`HidDevice::write` with
+the 5-byte report) on every platform. Verified on Windows and macOS (2026-12-02: GUI
+**Hold to rumble** and the test-strength slider work, no Input Monitoring permission
+needed). On Linux the user needs write access to the adapter's hidraw node (same udev
+rule as for reading).
 
 ### What is already shared (no platform work)
 
@@ -197,10 +202,12 @@ driver builds there:
 
 **macOS**
 
-1. Build and run `cargo test`; measure the idle report rate.
-2. GUI controller test as for Linux (needs the Input Monitoring permission only for
-   reading; writing the output report goes through IOHIDManager via hidapi).
-3. Game rumble depends on the virtual gamepad first: `output/macos.rs`
+1. ~~Build and run `cargo test`; measure the idle report rate.~~ Done 2026-12-02:
+   92/92 tests pass, idle rate ~6.6/s.
+2. ~~GUI controller test as for Linux.~~ Done 2026-12-02: Hold to rumble and the
+   strength slider work (steady, weaker vibration at lower strengths). Writing the
+   output report goes through IOHIDManager via hidapi and needs no Input Monitoring.
+3. Game rumble (still to do) depends on the virtual gamepad first: `output/macos.rs`
    (`IOHIDUserDevice`) must work as an input device. Then add an output report to its
    HID descriptor, register a set-report callback, and turn the received report into a
    0–255 level for `rumble_level()`. Whether games on macOS send rumble to a generic
