@@ -163,7 +163,7 @@ game's rumble request**.
 | Platform | Receive the game's request | Status |
 |----------|----------------------------|--------|
 | Windows  | ViGEm notification (`request_notification`, feature `unstable_xtarget_notification`) → `max(large_motor, small_motor)` | done |
-| Linux    | uinput device with `EV_FF` + `FF_RUMBLE`; handle `UI_FF_UPLOAD` / `UI_FF_ERASE`, keep each effect's magnitude, and on `EV_FF` play/stop events report `max(strong, weak) >> 8` while the effect plays | to do |
+| Linux    | uinput device with `EV_FF` + `FF_RUMBLE` (16 effect slots); a reader thread answers `UI_FF_UPLOAD` / `UI_FF_ERASE`, keeps each effect's magnitude, and on `EV_FF` play/stop reports `max(strong, weak) >> 8` while the effect plays (`replay.length` / `delay` / repeat count respected). Bookkeeping: `rumble.rs` `FfEffects` | done (tested against the kernel, 2026-12-02) |
 | macOS    | virtual device needs an output report in its HID descriptor and a set-report callback on the `IOHIDUserDevice`; turn the received report into a 0–255 level | to do (virtual output itself is not done yet; rumble to the adapter from the GUI works) |
 
 Writing the output report to the adapter goes through hidapi (`HidDevice::write` with
@@ -189,16 +189,27 @@ driver builds there:
 
 **Linux**
 
-1. Build on Linux and run the unit tests (`cargo test`).
-2. Measure the idle report rate (see [Report rate](#report-rate)).
-3. GUI: check the controller test (hold A, hold L / R) and the rumble bar. This needs
-   only hidraw write access, no game.
-4. Game rumble: add `EV_FF` + `FF_RUMBLE` to the uinput device in
-   `output/linux.rs`, handle `UI_FF_UPLOAD` / `UI_FF_ERASE` (begin/end upload ioctls),
-   remember each effect's `strong_magnitude` / `weak_magnitude`, and on `EV_FF` play
-   (value > 0) / stop (value 0) report `max(strong, weak) >> 8` from `rumble_level()`.
-   Respect the effect's `replay.length` (stop after it unless the game repeats).
-5. Test with `fftest /dev/input/eventN` on the virtual device, then a game.
+Done 2026-12-02 on Debian 13 (Proxmox host, kernel 7.0.14):
+
+1. ~~Build on Linux and run the unit tests (`cargo test`).~~ Builds without warnings;
+   all tests pass.
+2. Measure the idle report rate. **Still to do**: needs the adapter on a Linux
+   machine (it was on the Mac during this test).
+3. GUI controller test (hold A, hold L / R) and the rumble bar. **Still to do**, same
+   reason; the GUI code is shared with Windows and macOS, where it works.
+4. ~~Game rumble~~ in `output/linux.rs`: the uinput device advertises `FF_RUMBLE`, the
+   fd is non-blocking, and a thread `poll()`s it and handles uploads, erases and
+   `EV_FF` play/stop. The game is never left waiting on an upload.
+5. ~~Test with `fftest`~~: `fftest /dev/input/eventN` on the running driver lists
+   "Rumble" with 16 simultaneous effects; both rumble effects upload (other effect
+   types are refused by the kernel). End to end test that acts as a game
+   (upload, play, update while playing, stop, `replay.length`, erase):
+
+   ```
+   sudo cargo test -- --ignored uinput_ff
+   ```
+
+   Remaining: one real game (SDL) with the adapter attached.
 
 **macOS**
 
